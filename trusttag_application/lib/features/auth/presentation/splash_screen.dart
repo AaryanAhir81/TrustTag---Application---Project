@@ -1,3 +1,5 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:trusttag_application/features/product/presentation/home_screen.dart';
 import 'package:trusttag_application/resource/resource.dart';
 import 'package:trusttag_application/features/auth/presentation/login_screen.dart';
 
@@ -31,11 +33,26 @@ class _SplashScreenState extends State<SplashScreen> {
     await Future.delayed(const Duration(seconds: 3));
     
     if (mounted) {
-      debugPrint("Splash: Navigating to Login...");
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-      );
+      User? user;
+      try {
+        user = FirebaseAuth.instance.currentUser;
+      } catch (e) {
+        debugPrint("Splash: Firebase auth check skipped ($e)");
+      }
+
+      if (user != null) {
+        debugPrint("Splash: User already authenticated (${user.email}), navigating to Home...");
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
+        );
+      } else {
+        debugPrint("Splash: No user session found, navigating to Login...");
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const LoginScreen()),
+        );
+      }
     }
   }
 

@@ -3,6 +3,7 @@ export 'app_colors.dart';
 export 'app_themes.dart';
 export 'app_assets.dart';
 export 'app_styles.dart';
+export 'mock_data.dart';
 
 class AppLayout {
   static const double screenPadding = 20.0;

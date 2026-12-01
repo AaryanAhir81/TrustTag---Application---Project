@@ -1,24 +1,6 @@
 import 'package:flutter/material.dart';
-
-class Product {
-  final String name;
-  final String model;
-  final String status;
-  final Color statusColor;
-  final String condition;
-  final String owner;
-  final String assetPath;
-
-  Product({
-    required this.name,
-    required this.model,
-    required this.status,
-    required this.statusColor,
-    required this.condition,
-    required this.owner,
-    required this.assetPath,
-  });
-}
+import 'package:trusttag_application/features/product/models/product_model.dart';
+export 'package:trusttag_application/features/product/models/product_model.dart';
 
 class MockData {
   static final List<Product> products = [
@@ -28,7 +10,7 @@ class MockData {
       status: 'Verified',
       statusColor: Colors.green,
       condition: 'Excellent',
-      owner: 'Aaryan Bharvadiya',
+      owner: 'TrustTag Owner',
       assetPath: 'assets/images/iphone15.png',
     ),
     Product(
@@ -37,7 +19,7 @@ class MockData {
       status: 'Verified',
       statusColor: Colors.green,
       condition: 'Excellent',
-      owner: 'Aaryan Bharvadiya',
+      owner: 'TrustTag Owner',
       assetPath: 'assets/images/laptop.png',
     ),
     Product(
@@ -46,7 +28,7 @@ class MockData {
       status: 'Pending',
       statusColor: Colors.amber,
       condition: 'Excellent',
-      owner: 'Aaryan Bharvadiya',
+      owner: 'TrustTag Owner',
       assetPath: 'assets/images/iphone15.png',
     ),
   ];

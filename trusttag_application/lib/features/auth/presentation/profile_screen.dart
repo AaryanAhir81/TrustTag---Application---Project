@@ -1,8 +1,13 @@
+import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:trusttag_application/features/auth/services/auth_service.dart';
 import 'package:trusttag_application/resource/resource.dart';
 import 'package:trusttag_application/features/auth/presentation/login_screen.dart';
 import 'package:trusttag_application/features/auth/presentation/edit_profile_screen.dart';
 import 'package:trusttag_application/features/auth/presentation/settings_screen.dart';
 import 'package:trusttag_application/features/services/presentation/help_support_screen.dart';
+import 'package:trusttag_application/features/services/presentation/alerts_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   final Function(int)? onTabChange;
@@ -16,6 +21,7 @@ class ProfileScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         backgroundColor: Colors.transparent,
         elevation: 0,
         title: Text(
@@ -38,61 +44,101 @@ class ProfileScreen extends StatelessWidget {
         padding: const EdgeInsets.all(AppLayout.screenPadding),
         child: Column(
           children: [
-            Center(
-              child: Stack(
-                children: [
-                  Container(
-                    width: 110,
-                    height: 110,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: isDark ? Colors.white10 : Colors.white, width: 4),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 12,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/profile.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          color: isDark ? Colors.white10 : Colors.blue.shade50,
-                          child: Icon(Icons.person, size: 60, color: isDark ? Colors.white70 : Colors.blue),
-                        ),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: AuthService().getUserProfileStream(),
+              builder: (context, snapshot) {
+                final data = snapshot.data?.data();
+                final String? photoBase64 = data?['photoBase64'] as String?;
+                final name = (data != null && (data['name'] as String?)?.isNotEmpty == true)
+                    ? data['name'] as String
+                    : (FirebaseAuth.instance.currentUser?.displayName?.isNotEmpty == true
+                        ? FirebaseAuth.instance.currentUser!.displayName!
+                        : (FirebaseAuth.instance.currentUser?.email ?? 'TrustTag User'));
+                final email = (data != null && (data['email'] as String?)?.isNotEmpty == true)
+                    ? data['email'] as String
+                    : (FirebaseAuth.instance.currentUser?.email ?? '');
+
+                return Column(
+                  children: [
+                    Center(
+                      child: Stack(
+                        children: [
+                          Container(
+                            width: 110,
+                            height: 110,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: isDark ? Colors.white10 : Colors.white, width: 4),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.1),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: ClipOval(
+                              child: (photoBase64 != null && photoBase64.isNotEmpty)
+                                  ? Image.memory(
+                                      base64Decode(photoBase64),
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) => Container(
+                                        color: isDark ? Colors.white10 : Colors.blue.shade50,
+                                        child: Icon(Icons.person_outline, size: 60, color: isDark ? Colors.white70 : Colors.blue),
+                                      ),
+                                    )
+                                  : Container(
+                                      color: isDark ? const Color(0xFF2C2C2C) : Colors.blue.shade50,
+                                      child: Icon(
+                                        Icons.person_outline,
+                                        size: 60,
+                                        color: isDark ? Colors.white54 : Colors.blue.shade300,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: GestureDetector(
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (context) => const EditProfileScreen()),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.accentBlue,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.edit, color: Colors.white, size: 16),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (context) => const EditProfileScreen()),
-                        );
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: const BoxDecoration(
-                          color: AppColors.accentBlue,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.edit, color: Colors.white, size: 16),
-                      ),
+                    const SizedBox(height: 16),
+                    Text(
+                      name,
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Aaryan Bharvadiya',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black),
+                    if (email.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        email,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 6),
             Container(
@@ -134,7 +180,12 @@ class ProfileScreen extends StatelessWidget {
               'Notifications',
               onTap: () {
                 if (onTabChange != null) {
-                  onTabChange!(2); // Switch to Alerts tab
+                  onTabChange!(3); // Switch to Alerts / Notifications tab (index 3)
+                } else {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (context) => const AlertsScreen(isTab: false)),
+                  );
                 }
               },
             ),
@@ -157,7 +208,9 @@ class ProfileScreen extends StatelessWidget {
               'Logout', 
               color: Colors.red, 
               isLast: true,
-              onTap: () {
+              onTap: () async {
+                await AuthService().signOut();
+                if (!context.mounted) return;
                 Navigator.pushAndRemoveUntil(
                   context,
                   MaterialPageRoute(builder: (context) => const LoginScreen()),

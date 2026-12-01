@@ -1,3 +1,5 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:trusttag_application/features/auth/services/auth_service.dart';
 import 'package:trusttag_application/resource/resource.dart';
 import 'package:trusttag_application/widgets/custom_text_field.dart';
 
@@ -11,7 +13,9 @@ class ForgotPasswordScreen extends StatefulWidget {
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
+  final _authService = AuthService();
   bool _isSent = false;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -19,11 +23,34 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     super.dispose();
   }
 
-  void _handleReset() {
+  void _handleReset() async {
     if (_formKey.currentState!.validate()) {
-      setState(() {
-        _isSent = true;
-      });
+      setState(() => _isLoading = true);
+      try {
+        await _authService.sendPasswordResetEmail(_emailController.text.trim());
+        if (!mounted) return;
+        setState(() {
+          _isSent = true;
+        });
+      } on FirebaseAuthException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_authService.getErrorMessage(e)),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to send reset email: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -118,14 +145,23 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 32),
           ElevatedButton(
-            onPressed: _handleReset,
+            onPressed: _isLoading ? null : _handleReset,
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.buttonBlue,
               foregroundColor: Colors.white,
               minimumSize: const Size(double.infinity, 50),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
             ),
-            child: const Text('Send Reset Link', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            child: _isLoading
+                ? const SizedBox(
+                    height: 22,
+                    width: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  )
+                : const Text('Send Reset Link', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
         ],
       ),

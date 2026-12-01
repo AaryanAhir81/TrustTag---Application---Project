@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "451098534108",
+    "project_id": "trusttag-project",
+    "storage_bucket": "trusttag-project.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:451098534108:android:842ead46e9a9d27ab81419",
+        "android_client_info": {
+          "package_name": "com.example.trusttag_application"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC_GNRbFmG-d0ECBeT5NnPSNkL6PDWFQGM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -142,22 +142,24 @@ class CustomInputField extends StatelessWidget {
   }
 }
 
-/// Primary Button Widget (supports disabled state)
+/// Primary Button Widget (supports disabled state and loading indicator)
 class PrimaryButton extends StatelessWidget {
   final String text;
   final VoidCallback? onPressed;
   final bool isEnabled;
+  final bool isLoading;
 
   const PrimaryButton({
     super.key,
     required this.text,
     required this.onPressed,
     this.isEnabled = true,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final bool active = isEnabled && onPressed != null;
+    final bool active = isEnabled && !isLoading && onPressed != null;
 
     return SizedBox(
       width: double.infinity,
@@ -174,12 +176,21 @@ class PrimaryButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppSizes.radiusMd),
           ),
         ),
-        child: Text(
-          text,
-          style: AppStyles.button.copyWith(
-            color: active ? AppColors.textLight : AppColors.textMuted,
-          ),
-        ),
+        child: isLoading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : Text(
+                text,
+                style: AppStyles.button.copyWith(
+                  color: active ? AppColors.textLight : AppColors.textMuted,
+                ),
+              ),
       ),
     );
   }
