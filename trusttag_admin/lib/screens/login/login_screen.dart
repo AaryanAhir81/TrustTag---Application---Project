@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:trusttag_admin/resource/resource.dart';
+import 'package:trusttag_admin/services/auth_service.dart';
 import 'package:trusttag_admin/widgets/common_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -23,6 +24,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isPasswordObscured = true;
+  bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -31,17 +34,42 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _handleLogin() {
-    if (_formKey.currentState?.validate() ?? false) {
-      if (widget.onLoginSuccess != null) {
-        widget.onLoginSuccess!();
-      } else {
+  Future<void> _handleLogin() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await AuthService().signInWithEmailAndPassword(
+        email: _emailController.text,
+        password: _passwordController.text,
+      );
+
+      if (mounted) {
+        widget.onLoginSuccess?.call();
+      }
+    } catch (e) {
+      if (mounted) {
+        final errText = e.toString().replaceFirst('Exception: ', '');
+        setState(() {
+          _errorMessage = errText;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Logging in...'),
-            backgroundColor: AppColors.primary,
+          SnackBar(
+            content: Text(errText),
+            backgroundColor: AppColors.error,
+            duration: const Duration(seconds: 4),
           ),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
       }
     }
   }
@@ -104,21 +132,50 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: AppStyles.subtitle,
                               textAlign: TextAlign.center,
                             ),
-                            const SizedBox(height: AppSizes.xl),
+                            const SizedBox(height: AppSizes.lg),
 
-                            // Email Input with Validation
+                            // Error banner if any
+                            if (_errorMessage != null) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(AppSizes.md),
+                                decoration: BoxDecoration(
+                                  color: AppColors.rejectedBannerBg,
+                                  border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                                  borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.error_outline, color: AppColors.error, size: 20),
+                                    const SizedBox(width: AppSizes.sm),
+                                    Expanded(
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: const TextStyle(
+                                          color: AppColors.rejectedText,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: AppSizes.md),
+                            ],
+
+                            // Work Email Input Field
                             CustomInputField(
                               label: AppStrings.email,
                               hintText: AppStrings.emailHint,
                               controller: _emailController,
-                              prefixIcon: Icons.mail_outline,
+                              prefixIcon: Icons.email_outlined,
                               validator: (value) {
                                 if (value == null || value.trim().isEmpty) {
                                   return AppStrings.valEmailRequired;
                                 }
-                                final emailRegex =
-                                    RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-                                if (!emailRegex.hasMatch(value.trim())) {
+                                if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$')
+                                    .hasMatch(value.trim())) {
                                   return AppStrings.valEmailInvalid;
                                 }
                                 return null;
@@ -126,7 +183,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: AppSizes.md),
 
-                            // Password Input with Validation
+                            // Password Input Field
                             CustomInputField(
                               label: AppStrings.password,
                               hintText: AppStrings.passwordHint,
@@ -143,10 +200,10 @@ class _LoginScreenState extends State<LoginScreen> {
                               suffixIcon: IconButton(
                                 icon: Icon(
                                   _isPasswordObscured
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                  size: AppSizes.iconMd,
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
                                   color: AppColors.textMuted,
+                                  size: 18,
                                 ),
                                 onPressed: () {
                                   setState(() {
@@ -164,16 +221,42 @@ class _LoginScreenState extends State<LoginScreen> {
                                 return null;
                               },
                             ),
-                            const SizedBox(height: AppSizes.xl),
+                            const SizedBox(height: AppSizes.lg),
 
-                            // Login Button
-                            PrimaryButton(
-                              text: AppStrings.loginBtn,
-                              onPressed: _handleLogin,
+                            // Login Action Button
+                            SizedBox(
+                              width: double.infinity,
+                              height: AppSizes.buttonHeight,
+                              child: ElevatedButton(
+                                onPressed: _isLoading ? null : _handleLogin,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                                  ),
+                                ),
+                                child: _isLoading
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                        ),
+                                      )
+                                    : const Text(
+                                        AppStrings.loginBtn,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                              ),
                             ),
                             const SizedBox(height: AppSizes.lg),
 
-                            // OR Divider
+                            // Divider with OR
                             Row(
                               children: [
                                 const Expanded(

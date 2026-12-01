@@ -1,47 +1,72 @@
-enum UserAccountStatus { active, blocked }
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class UserModel {
-  final String id;
+  final String uid;
   final String name;
   final String email;
-  final int productsCount;
-  final int transferCount;
-  UserAccountStatus status;
-  final String avatarUrl;
+  final String role;
+  final String? phone;
+  final String? photoBase64;
+  final dynamic createdAt;
 
   UserModel({
-    required this.id,
+    required this.uid,
     required this.name,
     required this.email,
-    required this.productsCount,
-    required this.transferCount,
-    required this.status,
-    required this.avatarUrl,
+    required this.role,
+    this.phone,
+    this.photoBase64,
+    this.createdAt,
   });
 
-  factory UserModel.fromJson(Map<String, dynamic> json) {
+  bool get isAdmin => role.toLowerCase() == 'admin';
+
+  factory UserModel.fromFirestore(DocumentSnapshot doc) {
+    final data = (doc.data() as Map<String, dynamic>?) ?? {};
+    return UserModel.fromJson(data, doc.id);
+  }
+
+  factory UserModel.fromJson(Map<String, dynamic> json, [String? id]) {
     return UserModel(
-      id: json['id'] ?? '',
-      name: json['name'] ?? '',
-      email: json['email'] ?? '',
-      productsCount: json['productsCount'] ?? 0,
-      transferCount: json['transferCount'] ?? 0,
-      status: json['status'] == 'blocked'
-          ? UserAccountStatus.blocked
-          : UserAccountStatus.active,
-      avatarUrl: json['avatarUrl'] ?? '',
+      uid: id ?? (json['uid'] as String? ?? ''),
+      name: json['name'] as String? ?? 'Unknown User',
+      email: (json['email'] as String? ?? '').toLowerCase(),
+      role: json['role'] as String? ?? 'user',
+      phone: json['phone'] as String?,
+      photoBase64: json['photoBase64'] as String?,
+      createdAt: json['createdAt'],
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
-      'id': id,
+      'uid': uid,
       'name': name,
-      'email': email,
-      'productsCount': productsCount,
-      'transferCount': transferCount,
-      'status': status.name,
-      'avatarUrl': avatarUrl,
+      'email': email.toLowerCase(),
+      'role': role,
+      if (phone != null) 'phone': phone,
+      if (photoBase64 != null) 'photoBase64': photoBase64,
+      if (createdAt != null) 'createdAt': createdAt,
     };
+  }
+
+  UserModel copyWith({
+    String? uid,
+    String? name,
+    String? email,
+    String? role,
+    String? phone,
+    String? photoBase64,
+    dynamic createdAt,
+  }) {
+    return UserModel(
+      uid: uid ?? this.uid,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      role: role ?? this.role,
+      phone: phone ?? this.phone,
+      photoBase64: photoBase64 ?? this.photoBase64,
+      createdAt: createdAt ?? this.createdAt,
+    );
   }
 }

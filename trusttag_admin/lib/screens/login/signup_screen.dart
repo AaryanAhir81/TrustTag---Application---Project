@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:trusttag_admin/resource/resource.dart';
+import 'package:trusttag_admin/services/auth_service.dart';
 import 'package:trusttag_admin/widgets/common_widgets.dart';
 
 class SignUpScreen extends StatefulWidget {
   final VoidCallback onNavigateToLogin;
+  final VoidCallback? onSignUpSuccess;
 
   const SignUpScreen({
     super.key,
     required this.onNavigateToLogin,
+    this.onSignUpSuccess,
   });
 
   @override
@@ -24,6 +27,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
   bool _isPasswordObscured = true;
   bool _isConfirmObscured = true;
   bool _agreeToTerms = false;
+  bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -34,7 +39,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
     super.dispose();
   }
 
-  void _handleRegister() {
+  Future<void> _handleRegister() async {
     if (!_agreeToTerms) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -45,14 +50,52 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
-    if (_formKey.currentState?.validate() ?? false) {
-      // Registration validation passed
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Creating account...'),
-          backgroundColor: AppColors.success,
-        ),
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      // Explicitly register as 'admin' in Firebase Auth & Firestore
+      await AuthService().signUpAdmin(
+        name: _fullNameController.text,
+        email: _workEmailController.text,
+        password: _passwordController.text,
       );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Admin account created! Entering dashboard...'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+
+        // Directly redirect to Dashboard upon sign-up
+        widget.onSignUpSuccess?.call();
+      }
+    } catch (e) {
+      if (mounted) {
+        final errText = e.toString().replaceFirst('Exception: ', '');
+        setState(() {
+          _errorMessage = errText;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(errText),
+            backgroundColor: AppColors.error,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -86,6 +129,22 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            // Top Icon Shield Badge
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryLight,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(
+                                Icons.admin_panel_settings_outlined,
+                                color: AppColors.primary,
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(height: AppSizes.md),
+
                             // Create Your Admin Account Title & Subtitle
                             const Text(
                               AppStrings.createAccountTitle,
@@ -98,7 +157,40 @@ class _SignUpScreenState extends State<SignUpScreen> {
                               style: AppStyles.subtitle,
                               textAlign: TextAlign.center,
                             ),
-                            const SizedBox(height: AppSizes.xl),
+                            const SizedBox(height: AppSizes.lg),
+
+                            // Error banner if any
+                            if (_errorMessage != null) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(AppSizes.md),
+                                decoration: BoxDecoration(
+                                  color: AppColors.rejectedBannerBg,
+                                  border: Border.all(
+                                    color: AppColors.error.withValues(alpha: 0.3),
+                                  ),
+                                  borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.error_outline,
+                                        color: AppColors.error, size: 20),
+                                    const SizedBox(width: AppSizes.sm),
+                                    Expanded(
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: const TextStyle(
+                                          color: AppColors.rejectedText,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: AppSizes.md),
+                            ],
 
                             // Full Name Input
                             CustomInputField(
@@ -149,8 +241,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                     suffixIcon: IconButton(
                                       icon: Icon(
                                         _isPasswordObscured
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined,
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
                                         size: AppSizes.iconMd,
                                         color: AppColors.textMuted,
                                       ),
@@ -184,8 +276,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                     suffixIcon: IconButton(
                                       icon: Icon(
                                         _isConfirmObscured
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined,
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
                                         size: AppSizes.iconMd,
                                         color: AppColors.textMuted,
                                       ),
@@ -279,10 +371,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             ),
                             const SizedBox(height: AppSizes.xl),
 
-                            // Create Account Button (Enabled ONLY when checkbox is ticked)
+                            // Create Admin Account Button
                             PrimaryButton(
                               text: AppStrings.createAccountBtn,
                               isEnabled: _agreeToTerms,
+                              isLoading: _isLoading,
                               onPressed: _handleRegister,
                             ),
                             const SizedBox(height: AppSizes.lg),

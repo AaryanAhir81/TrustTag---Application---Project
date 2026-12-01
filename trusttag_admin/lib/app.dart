@@ -7,8 +7,10 @@ import 'package:trusttag_admin/screens/login/signup_screen.dart';
 import 'package:trusttag_admin/screens/notifications/notifications_screen.dart';
 import 'package:trusttag_admin/screens/products/products_screen.dart';
 import 'package:trusttag_admin/screens/service_history/service_history_screen.dart';
+import 'package:trusttag_admin/screens/transfers/transfers_screen.dart';
 import 'package:trusttag_admin/screens/users/users_screen.dart';
 import 'package:trusttag_admin/screens/verification/product_verification_screen.dart';
+import 'package:trusttag_admin/services/auth_service.dart';
 import 'package:trusttag_admin/widgets/sidebar_widget.dart';
 
 enum AuthView {
@@ -18,6 +20,7 @@ enum AuthView {
   dashboard,
   verification,
   products,
+  transfers,
   users,
   serviceHistory,
   notifications,
@@ -31,7 +34,22 @@ class TrustTagAdminApp extends StatefulWidget {
 }
 
 class _TrustTagAdminAppState extends State<TrustTagAdminApp> {
-  AuthView _currentView = AuthView.login; // Entry point is Login Screen first
+  AuthView _currentView = AuthView.login;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkActiveSession();
+  }
+
+  Future<void> _checkActiveSession() async {
+    final adminUser = await AuthService().verifyCurrentSession();
+    if (adminUser != null && mounted) {
+      setState(() {
+        _currentView = AuthView.dashboard;
+      });
+    }
+  }
 
   void _navigateTo(AuthView view) {
     setState(() {
@@ -50,13 +68,20 @@ class _TrustTagAdminAppState extends State<TrustTagAdminApp> {
       case NavItem.products:
         _navigateTo(AuthView.products);
         break;
+      case NavItem.transfers:
+        _navigateTo(AuthView.transfers);
+        break;
       case NavItem.users:
         _navigateTo(AuthView.users);
         break;
       case NavItem.serviceHistory:
         _navigateTo(AuthView.serviceHistory);
         break;
+      case NavItem.notifications:
+        _navigateTo(AuthView.notifications);
+        break;
       case NavItem.logout:
+        AuthService().signOut();
         _navigateTo(AuthView.login);
         break;
     }
@@ -70,6 +95,7 @@ class _TrustTagAdminAppState extends State<TrustTagAdminApp> {
       case AuthView.signUp:
         activeScreen = SignUpScreen(
           onNavigateToLogin: () => _navigateTo(AuthView.login),
+          onSignUpSuccess: () => _navigateTo(AuthView.dashboard),
         );
         break;
       case AuthView.forgotPassword:
@@ -91,6 +117,12 @@ class _TrustTagAdminAppState extends State<TrustTagAdminApp> {
         break;
       case AuthView.products:
         activeScreen = ProductsScreen(
+          onItemSelected: _handleSidebarSelection,
+          onNotificationTap: () => _navigateTo(AuthView.notifications),
+        );
+        break;
+      case AuthView.transfers:
+        activeScreen = TransfersScreen(
           onItemSelected: _handleSidebarSelection,
           onNotificationTap: () => _navigateTo(AuthView.notifications),
         );

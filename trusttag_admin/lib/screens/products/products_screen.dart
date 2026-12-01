@@ -1,8 +1,20 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:trusttag_admin/models/product_model.dart';
 import 'package:trusttag_admin/resource/resource.dart';
+import 'package:trusttag_admin/services/firestore_service.dart';
+import 'package:trusttag_admin/widgets/base64_image_widget.dart';
 import 'package:trusttag_admin/widgets/header_widget.dart';
+import 'package:trusttag_admin/widgets/passport_detail_modal.dart';
 import 'package:trusttag_admin/widgets/sidebar_widget.dart';
+
+enum ProductFilterTab {
+  all,
+  pending,
+  verified,
+  rejected,
+}
 
 class ProductsScreen extends StatefulWidget {
   final ValueChanged<NavItem> onItemSelected;
@@ -20,31 +32,21 @@ class ProductsScreen extends StatefulWidget {
 
 class _ProductsScreenState extends State<ProductsScreen> {
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  ProductStatus? _selectedStatusFilter;
+  final FirestoreService _firestore = FirestoreService();
 
-  // Mock Products List (Backend Ready Model Structure)
-  final List<ProductModel> _allProducts = [
-    ProductModel(
-      id: '1',
-      name: 'Iphone 15 Pro',
-      brand: 'Apple',
-      category: 'Phone',
-      serialNumber: 'X7Q2K9L3P4',
-      status: ProductStatus.verified,
-      ownersCount: 1,
-      imageUrl: '',
-    ),
-    ProductModel(
-      id: '2',
-      name: 'Dell Latitude 7490',
-      brand: 'Dell',
-      category: 'Laptop',
-      serialNumber: '9JLMT4C1..',
-      status: ProductStatus.pending,
-      ownersCount: 1,
-      imageUrl: '',
-    ),
+  String _searchQuery = '';
+  // Default tab is 'Pending Review' as per specification
+  ProductFilterTab _activeTab = ProductFilterTab.pending;
+  String _selectedCategory = 'All';
+
+  final List<String> _categories = [
+    'All',
+    'Smartphones',
+    'Phones',
+    'Laptops',
+    'Audio',
+    'Appliances',
+    'Cameras',
   ];
 
   @override
@@ -53,33 +55,191 @@ class _ProductsScreenState extends State<ProductsScreen> {
     super.dispose();
   }
 
-  List<ProductModel> get _filteredProducts {
-    return _allProducts.where((product) {
-      final matchesSearch = _searchQuery.isEmpty ||
-          product.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          product.brand.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          product.category.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          product.serialNumber.toLowerCase().contains(_searchQuery.toLowerCase());
-
-      final matchesFilter = _selectedStatusFilter == null ||
-          product.status == _selectedStatusFilter;
-
-      return matchesSearch && matchesFilter;
-    }).toList();
+  String _formatTimestamp(dynamic timestamp) {
+    if (timestamp == null) return 'N/A';
+    if (timestamp is Timestamp) {
+      return DateFormat('MMM dd, yyyy').format(timestamp.toDate());
+    }
+    return timestamp.toString();
   }
 
-  void _deleteProduct(ProductModel product) {
-    setState(() {
-      _allProducts.removeWhere((item) => item.id == product.id);
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Product "${product.name}" deleted successfully.'),
-        backgroundColor: AppColors.error,
-        duration: const Duration(seconds: 2),
+  Future<void> _quickApprove(ProductModel product) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Verify & Approve Product'),
+        content: Text(
+          'Approve product "${product.name}" (${product.serialNumber})? '
+          'The status will update to "Verified", publishing it live on the Explore page.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.success,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Verify & Approve'),
+          ),
+        ],
       ),
     );
+
+    if (confirmed != true) return;
+
+    try {
+      await _firestore.verifyProduct(
+        product.id,
+        ownerId: product.ownerId,
+        productName: product.name,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Product "${product.name}" verified and published to Explore!'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Verification failed: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _quickReject(ProductModel product) async {
+    final reasonController = TextEditingController(
+      text: 'Missing or illegible purchase receipt / proof of authenticity.',
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject / Request Changes'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Rejecting this product will set its status to "Rejected" and record the reason. '
+              'The owner will receive a notification with this message.',
+            ),
+            const SizedBox(height: AppSizes.md),
+            TextField(
+              controller: reasonController,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Reject Product'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      final reason = reasonController.text.trim();
+      await _firestore.rejectProduct(
+        product.id,
+        ownerId: product.ownerId,
+        productName: product.name,
+        reason: reason,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Product "${product.name}" rejected and owner notified.'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Rejection failed: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteProduct(ProductModel product) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Product Passport'),
+        content: Text(
+          'Are you sure you want to permanently delete passport for "${product.name}" (${product.serialNumber})? '
+          'This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _firestore.deleteProduct(product.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Passport for "${product.name}" deleted.'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to delete passport: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -88,562 +248,483 @@ class _ProductsScreenState extends State<ProductsScreen> {
       backgroundColor: AppColors.background,
       body: Row(
         children: [
-          // Left Sidebar Navigation
           SidebarWidget(
             activeItem: NavItem.products,
             onItemSelected: widget.onItemSelected,
           ),
 
-          // Main Area
           Expanded(
             child: Column(
               children: [
-                // Top Header Bar
                 HeaderWidget(
-                  title: 'Manage Products',
-                  subtitle: 'All registered products across the platform',
+                  title: 'Digital Product Passports',
+                  subtitle: 'Review, verify, and manage all DPP items across TrustTag',
                   onNotificationTap: widget.onNotificationTap,
                 ),
 
-                // Main Content
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppSizes.xl),
-                    child: Column(
-                      children: [
-                        // Search Bar & Filter Row
-                        Row(
-                          children: [
-                            // Search Field
-                            Expanded(
-                              child: SizedBox(
-                                height: 44,
-                                child: TextField(
-                                  controller: _searchController,
-                                  onChanged: (val) {
-                                    setState(() {
-                                      _searchQuery = val;
-                                    });
-                                  },
-                                  style: AppStyles.body,
-                                  decoration: InputDecoration(
-                                    hintText: 'Search products...',
-                                    hintStyle: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textMuted,
-                                    ),
-                                    suffixIcon: const Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: AppColors.textMuted,
-                                    ),
-                                    filled: true,
-                                    fillColor: AppColors.surface,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: AppSizes.md,
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
-                                          color: AppColors.border),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
-                                          color: AppColors.primary, width: 1.5),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: AppSizes.md),
+                  child: StreamBuilder<List<ProductModel>>(
+                    stream: _firestore.streamProducts(),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
 
-                            // Filter Button
-                            SizedBox(
-                              height: 44,
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  backgroundColor: AppColors.surface,
-                                  foregroundColor: AppColors.textPrimary,
-                                  side: const BorderSide(color: AppColors.border),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(AppSizes.radiusXl),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.filter_list_outlined,
-                                    size: 18),
-                                label: const Text('Filter'),
-                                onPressed: _showFilterMenu,
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            'Error loading products: ${snapshot.error}',
+                            style: const TextStyle(color: AppColors.error),
+                          ),
+                        );
+                      }
+
+                      final allProducts = snapshot.data ?? [];
+
+                      // Calculate Tab Counts
+                      final countAll = allProducts.length;
+                      final countPending =
+                          allProducts.where((p) => p.isPending).length;
+                      final countVerified =
+                          allProducts.where((p) => p.isVerified).length;
+                      final countRejected =
+                          allProducts.where((p) => p.isRejected).length;
+
+                      // Filter according to Tab
+                      final tabFiltered = allProducts.where((p) {
+                        switch (_activeTab) {
+                          case ProductFilterTab.all:
+                            return true;
+                          case ProductFilterTab.pending:
+                            return p.isPending;
+                          case ProductFilterTab.verified:
+                            return p.isVerified;
+                          case ProductFilterTab.rejected:
+                            return p.isRejected;
+                        }
+                      }).toList();
+
+                      // Apply Category and Search filters
+                      final filtered = tabFiltered.where((p) {
+                        if (_selectedCategory != 'All' &&
+                            !p.category.toLowerCase().contains(_selectedCategory.toLowerCase())) {
+                          return false;
+                        }
+
+                        if (_searchQuery.isNotEmpty) {
+                          final matchesName = p.name.toLowerCase().contains(_searchQuery);
+                          final matchesBrand = p.brand.toLowerCase().contains(_searchQuery);
+                          final matchesSerial = p.serialNumber.toLowerCase().contains(_searchQuery);
+                          final matchesOwner = p.owner.toLowerCase().contains(_searchQuery);
+                          if (!matchesName && !matchesBrand && !matchesSerial && !matchesOwner) {
+                            return false;
+                          }
+                        }
+
+                        return true;
+                      }).toList();
+
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.all(AppSizes.xl),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. Filter Tabs Bar (All Products | Pending Review (Default) | Verified | Rejected)
+                            _buildFilterTabsBar(
+                              countAll: countAll,
+                              countPending: countPending,
+                              countVerified: countVerified,
+                              countRejected: countRejected,
+                            ),
+                            const SizedBox(height: AppSizes.lg),
+
+                            // 2. Search & Category Filter Card
+                            _buildSearchAndCategoryCard(),
+                            const SizedBox(height: AppSizes.xl),
+
+                            // 3. Products Data Table Card
+                            _buildProductsTableCard(filtered, allProducts.isEmpty),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterTabsBar({
+    required int countAll,
+    required int countPending,
+    required int countVerified,
+    required int countRejected,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSizes.radiusLg),
+        border: Border.all(color: AppColors.border),
+      ),
+      padding: const EdgeInsets.all(AppSizes.xs + 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildTabButton(
+            title: 'Pending Review',
+            count: countPending,
+            tab: ProductFilterTab.pending,
+            highlightColor: AppColors.pendingText,
+            highlightBg: AppColors.pendingBg,
+          ),
+          const SizedBox(width: AppSizes.xs),
+          _buildTabButton(
+            title: 'All Products',
+            count: countAll,
+            tab: ProductFilterTab.all,
+            highlightColor: AppColors.primary,
+            highlightBg: AppColors.primaryLight,
+          ),
+          const SizedBox(width: AppSizes.xs),
+          _buildTabButton(
+            title: 'Verified',
+            count: countVerified,
+            tab: ProductFilterTab.verified,
+            highlightColor: AppColors.approvedText,
+            highlightBg: AppColors.approvedBg,
+          ),
+          const SizedBox(width: AppSizes.xs),
+          _buildTabButton(
+            title: 'Rejected',
+            count: countRejected,
+            tab: ProductFilterTab.rejected,
+            highlightColor: AppColors.rejectedText,
+            highlightBg: AppColors.rejectedBg,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabButton({
+    required String title,
+    required int count,
+    required ProductFilterTab tab,
+    required Color highlightColor,
+    required Color highlightBg,
+  }) {
+    final isSelected = _activeTab == tab;
+
+    return InkWell(
+      onTap: () => setState(() => _activeTab = tab),
+      borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: AppSizes.lg, vertical: AppSizes.sm + 2),
+        decoration: BoxDecoration(
+          color: isSelected ? highlightBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+          border: Border.all(
+            color: isSelected ? highlightColor.withValues(alpha: 0.3) : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                color: isSelected ? highlightColor : AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(width: AppSizes.xs + 2),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: isSelected ? highlightColor : AppColors.background,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: isSelected ? Colors.white : AppColors.textMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSearchAndCategoryCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSizes.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (val) {
+                      setState(() => _searchQuery = val.trim().toLowerCase());
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'Search by product title, brand, IMEI / serial, or owner...',
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: AppSizes.md,
+                        vertical: AppSizes.sm,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSizes.md),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  const Text(
+                    'Category: ',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: AppSizes.xs),
+                  ..._categories.map((cat) {
+                    final isSelected = _selectedCategory.toLowerCase() == cat.toLowerCase();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: FilterChip(
+                        label: Text(cat),
+                        selected: isSelected,
+                        onSelected: (_) {
+                          setState(() => _selectedCategory = cat);
+                        },
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProductsTableCard(List<ProductModel> products, bool isDatabaseEmpty) {
+    if (products.isEmpty) {
+      return Card(
+        child: Container(
+          padding: const EdgeInsets.all(AppSizes.xxl),
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                _activeTab == ProductFilterTab.pending ? Icons.verified_outlined : Icons.search_off,
+                size: 54,
+                color: AppColors.textMuted,
+              ),
+              const SizedBox(height: AppSizes.md),
+              Text(
+                isDatabaseEmpty
+                    ? 'No products registered in the database yet.'
+                    : (_activeTab == ProductFilterTab.pending
+                        ? 'No pending review products! All registered items have been audited.'
+                        : 'No products match the selected filters or search criteria.'),
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSizes.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Displaying ${products.length} Products',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSizes.md),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowColor: WidgetStateProperty.all(AppColors.background),
+                columns: const [
+                  DataColumn(label: Text('Image')),
+                  DataColumn(label: Text('Product Name')),
+                  DataColumn(label: Text('Brand / Model')),
+                  DataColumn(label: Text('Serial / IMEI')),
+                  DataColumn(label: Text('Owner Name')),
+                  DataColumn(label: Text('Registration Date')),
+                  DataColumn(label: Text('Status')),
+                  DataColumn(label: Text('Actions')),
+                ],
+                rows: products.map((product) {
+                  // Badge Colors matching specification:
+                  // Pending (Amber/Orange), Verified (Green), Rejected (Red)
+                  Color statusBg;
+                  Color statusColor;
+                  if (product.isVerified) {
+                    statusBg = AppColors.approvedBg;
+                    statusColor = AppColors.approvedText;
+                  } else if (product.isPending) {
+                    statusBg = AppColors.pendingBg;
+                    statusColor = AppColors.pendingText;
+                  } else {
+                    statusBg = AppColors.rejectedBg;
+                    statusColor = AppColors.rejectedText;
+                  }
+
+                  return DataRow(
+                    cells: [
+                      // Product Image from Base64
+                      DataCell(
+                        Container(
+                          width: 40,
+                          height: 40,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            color: AppColors.background,
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Base64ImageWidget(
+                            base64String: product.imageBase64,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      // Product Name
+                      DataCell(
+                        Text(
+                          product.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      // Brand & Model
+                      DataCell(Text('${product.brand} ${product.model}')),
+                      // Serial / IMEI
+                      DataCell(Text(product.serialNumber)),
+                      // Owner Name
+                      DataCell(Text(product.owner)),
+                      // Date
+                      DataCell(Text(_formatTimestamp(product.createdAt))),
+                      // Status Badge
+                      DataCell(
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSizes.sm + 2,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                          ),
+                          child: Text(
+                            product.status.toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Actions
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Quick Approve button (if pending)
+                            if (product.isPending) ...[
+                              IconButton(
+                                icon: const Icon(Icons.check_circle_outline, size: 19),
+                                tooltip: 'Approve & Verify',
+                                color: AppColors.success,
+                                onPressed: () => _quickApprove(product),
                               ),
+                              IconButton(
+                                icon: const Icon(Icons.cancel_outlined, size: 19),
+                                tooltip: 'Reject Product',
+                                color: AppColors.error,
+                                onPressed: () => _quickReject(product),
+                              ),
+                            ],
+                            // Inspect Details Modal
+                            IconButton(
+                              icon: const Icon(Icons.visibility_outlined, size: 19),
+                              tooltip: 'Inspect Dossier & Documents',
+                              color: AppColors.primary,
+                              onPressed: () => PassportDetailModal.show(context, product),
+                            ),
+                            // Delete
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 19),
+                              tooltip: 'Delete Product',
+                              color: AppColors.textMuted,
+                              onPressed: () => _deleteProduct(product),
                             ),
                           ],
                         ),
-                        const SizedBox(height: AppSizes.lg),
-
-                        // Products Data Table Container
-                        Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.surface,
-                            borderRadius:
-                                BorderRadius.circular(AppSizes.radiusLg),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            children: [
-                              // Table Header
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSizes.lg,
-                                  vertical: AppSizes.md,
-                                ),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.background,
-                                  borderRadius: BorderRadius.only(
-                                    topLeft:
-                                        Radius.circular(AppSizes.radiusLg),
-                                    topRight:
-                                        Radius.circular(AppSizes.radiusLg),
-                                  ),
-                                ),
-                                child: const Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 3,
-                                      child: Text(
-                                        'PRODUCT',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'CATEGORY',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'SERIAL',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'STATUS',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 1,
-                                      child: Text(
-                                        'OWNERS',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'ACTION',
-                                        textAlign: TextAlign.end,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Divider(height: 1, color: AppColors.border),
-
-                              // Table Rows List
-                              if (_filteredProducts.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(AppSizes.xxl),
-                                  child: Text(
-                                    'No products match your search.',
-                                    style: TextStyle(color: AppColors.textMuted),
-                                  ),
-                                )
-                              else
-                                ..._filteredProducts.map((product) {
-                                  return Column(
-                                    children: [
-                                      _buildProductRow(product),
-                                      const Divider(
-                                          height: 1, color: AppColors.border),
-                                    ],
-                                  );
-                                }),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProductRow(ProductModel product) {
-    Color badgeBg;
-    Color badgeText;
-    String badgeLabel;
-
-    switch (product.status) {
-      case ProductStatus.verified:
-        badgeBg = AppColors.approvedBg;
-        badgeText = AppColors.approvedText;
-        badgeLabel = 'Verified';
-        break;
-      case ProductStatus.pending:
-        badgeBg = AppColors.pendingBg;
-        badgeText = AppColors.pendingText;
-        badgeLabel = 'Pending';
-        break;
-      case ProductStatus.rejected:
-        badgeBg = AppColors.rejectedBg;
-        badgeText = AppColors.rejectedText;
-        badgeLabel = 'Rejected';
-        break;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.lg,
-        vertical: AppSizes.md + 2,
-      ),
-      child: Row(
-        children: [
-          // Product Info (Image + Title + Subtitle)
-          Expanded(
-            flex: 3,
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    color: AppColors.background,
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Icon(
-                    product.category.toLowerCase() == 'laptop'
-                        ? Icons.laptop_mac
-                        : Icons.phone_iphone,
-                    size: 22,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: AppSizes.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.name,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        product.brand,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textMuted,
-                        ),
                       ),
                     ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Category
-          Expanded(
-            flex: 2,
-            child: Text(
-              product.category,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
+                  );
+                }).toList(),
               ),
-            ),
-          ),
-
-          // Serial
-          Expanded(
-            flex: 2,
-            child: Text(
-              product.serialNumber,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-
-          // Status Badge Pill
-          Expanded(
-            flex: 2,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSizes.md,
-                  vertical: AppSizes.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(AppSizes.radiusXl),
-                ),
-                child: Text(
-                  badgeLabel,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: badgeText,
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Owners Count
-          Expanded(
-            flex: 1,
-            child: Text(
-              '${product.ownersCount}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-
-          // Action Column (View & Delete)
-          Expanded(
-            flex: 2,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                // View Details Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primaryLight,
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.visibility_outlined,
-                      size: 16,
-                      color: AppColors.primary,
-                    ),
-                    onPressed: () => _showProductDetailsDialog(product),
-                  ),
-                ),
-                const SizedBox(width: AppSizes.xs),
-
-                // Delete Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFEE2E2),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 16,
-                      color: AppColors.error,
-                    ),
-                    onPressed: () => _confirmDeleteProductDialog(product),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showFilterMenu() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(AppSizes.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Filter Products by Status',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: AppSizes.md),
-              ListTile(
-                title: const Text('All Products'),
-                trailing: _selectedStatusFilter == null
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() => _selectedStatusFilter = null);
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('Verified'),
-                trailing: _selectedStatusFilter == ProductStatus.verified
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() => _selectedStatusFilter = ProductStatus.verified);
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('Pending'),
-                trailing: _selectedStatusFilter == ProductStatus.pending
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() => _selectedStatusFilter = ProductStatus.pending);
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showProductDetailsDialog(ProductModel product) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(product.name),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Brand: ${product.brand}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Category: ${product.category}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Serial Number: ${product.serialNumber}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Owners: ${product.ownersCount}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Status: ${product.status.name.toUpperCase()}'),
-            ],
-          ),
-          actions: [
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.error,
-                side: const BorderSide(color: AppColors.border),
-              ),
-              icon: const Icon(Icons.delete_outline, size: 16),
-              label: const Text('Delete'),
-              onPressed: () {
-                Navigator.of(context).pop();
-                _confirmDeleteProductDialog(product);
-              },
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
             ),
           ],
-        );
-      },
-    );
-  }
-
-  void _confirmDeleteProductDialog(ProductModel product) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('Delete Product?'),
-          content: Text(
-            'Are you sure you want to delete "${product.name}" (Serial: ${product.serialNumber})? This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.error,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-                _deleteProduct(product);
-              },
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
+        ),
+      ),
     );
   }
 }

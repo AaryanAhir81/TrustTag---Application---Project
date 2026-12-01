@@ -5,8 +5,10 @@ enum NavItem {
   dashboard,
   verification,
   products,
+  transfers,
   users,
   serviceHistory,
+  notifications,
   logout,
 }
 
@@ -119,9 +121,21 @@ class SidebarWidget extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSizes.xs + 2),
                 _buildNavItem(
+                  item: NavItem.transfers,
+                  label: AppStrings.navTransfers,
+                  icon: Icons.swap_horiz_rounded,
+                ),
+                const SizedBox(height: AppSizes.xs + 2),
+                _buildNavItem(
                   item: NavItem.users,
                   label: AppStrings.navUsers,
                   icon: Icons.people_outline,
+                ),
+                const SizedBox(height: AppSizes.xs + 2),
+                _buildNavItem(
+                  item: NavItem.notifications,
+                  label: AppStrings.navNotifications,
+                  icon: Icons.campaign_outlined,
                 ),
                 const SizedBox(height: AppSizes.xs + 2),
                 _buildNavItem(

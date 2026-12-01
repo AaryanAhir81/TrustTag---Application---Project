@@ -1,7 +1,14 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:trusttag_admin/models/product_model.dart';
 import 'package:trusttag_admin/models/user_model.dart';
 import 'package:trusttag_admin/resource/resource.dart';
+import 'package:trusttag_admin/services/firestore_service.dart';
+import 'package:trusttag_admin/widgets/base64_image_widget.dart';
+import 'package:trusttag_admin/widgets/broadcast_alert_dialog.dart';
 import 'package:trusttag_admin/widgets/header_widget.dart';
+import 'package:trusttag_admin/widgets/passport_detail_modal.dart';
 import 'package:trusttag_admin/widgets/sidebar_widget.dart';
 
 class UsersScreen extends StatefulWidget {
@@ -21,29 +28,7 @@ class UsersScreen extends StatefulWidget {
 class _UsersScreenState extends State<UsersScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  UserAccountStatus? _selectedStatusFilter;
-
-  // Mock Users List (Backend Ready Model Structure)
-  final List<UserModel> _allUsers = [
-    UserModel(
-      id: '1',
-      name: 'Aaryan Bharvadiya',
-      email: 'aaryanahir1010@gmail.com',
-      productsCount: 2,
-      transferCount: 2,
-      status: UserAccountStatus.active,
-      avatarUrl: '',
-    ),
-    UserModel(
-      id: '2',
-      name: 'Mr John',
-      email: 'john@gmail.com',
-      productsCount: 1,
-      transferCount: 1,
-      status: UserAccountStatus.blocked,
-      avatarUrl: '',
-    ),
-  ];
+  String _selectedRoleFilter = 'All'; // 'All', 'Users', 'Admins'
 
   @override
   void dispose() {
@@ -51,46 +36,237 @@ class _UsersScreenState extends State<UsersScreen> {
     super.dispose();
   }
 
-  List<UserModel> get _filteredUsers {
-    return _allUsers.where((user) {
-      final matchesSearch = _searchQuery.isEmpty ||
-          user.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          user.email.toLowerCase().contains(_searchQuery.toLowerCase());
-
-      final matchesFilter = _selectedStatusFilter == null ||
-          user.status == _selectedStatusFilter;
-
-      return matchesSearch && matchesFilter;
-    }).toList();
+  String _formatTimestamp(dynamic timestamp) {
+    if (timestamp == null) return 'N/A';
+    if (timestamp is Timestamp) {
+      return DateFormat('MMM dd, yyyy').format(timestamp.toDate());
+    }
+    return timestamp.toString();
   }
 
-  int get _totalUsers => _allUsers.length;
-  int get _activeUsers =>
-      _allUsers.where((u) => u.status == UserAccountStatus.active).length;
-  int get _blockedUsers =>
-      _allUsers.where((u) => u.status == UserAccountStatus.blocked).length;
+  Future<void> _toggleUserRole(UserModel user) async {
+    final newRole = user.isAdmin ? 'user' : 'admin';
+    final actionName = user.isAdmin ? 'Demote to Regular User' : 'Elevate to Administrator';
 
-  void _toggleBlockStatus(UserModel user) {
-    setState(() {
-      if (user.status == UserAccountStatus.active) {
-        user.status = UserAccountStatus.blocked;
-      } else {
-        user.status = UserAccountStatus.active;
-      }
-    });
-
-    final String message = user.status == UserAccountStatus.blocked
-        ? '${user.name} has been Blocked!'
-        : '${user.name} has been Activated!';
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: user.status == UserAccountStatus.active
-            ? AppColors.success
-            : AppColors.error,
-        duration: const Duration(seconds: 2),
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(actionName),
+        content: Text(
+          'Are you sure you want to change ${user.name}\'s (${user.email}) '
+          'role from "${user.role}" to "$newRole"? '
+          '${newRole == 'admin' ? 'This user will gain full access to the Admin Portal.' : 'This user will lose administrative access.'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: newRole == 'admin' ? AppColors.primary : AppColors.warning,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Confirm Role Change'),
+          ),
+        ],
       ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await FirestoreService().updateUserRole(user.uid, newRole);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${user.name} role updated to $newRole.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to update role: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  void _inspectUserDevices(UserModel user) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSizes.radiusLg),
+        ),
+        child: Container(
+          width: 720,
+          constraints: const BoxConstraints(maxHeight: 650),
+          padding: const EdgeInsets.all(AppSizes.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryLight,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: user.photoBase64 != null && user.photoBase64!.isNotEmpty
+                        ? Base64ImageWidget(
+                            base64String: user.photoBase64,
+                            placeholderIcon: Icons.person,
+                          )
+                        : const Icon(Icons.person, color: AppColors.primary),
+                  ),
+                  const SizedBox(width: AppSizes.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${user.name}\'s Device Passports',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${user.email} • UID: ${user.uid}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: AppColors.textMuted),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const Divider(height: AppSizes.xl, color: AppColors.border),
+
+              // Device Stream List
+              Expanded(
+                child: StreamBuilder<List<ProductModel>>(
+                  stream: FirestoreService().streamUserDevices(user.uid),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    final devices = snapshot.data ?? [];
+                    if (devices.isEmpty) {
+                      return Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.devices, size: 48, color: AppColors.textMuted),
+                            const SizedBox(height: AppSizes.md),
+                            Text(
+                              '${user.name} does not currently own any registered product passports.',
+                              style: const TextStyle(color: AppColors.textMuted),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    return ListView.separated(
+                      itemCount: devices.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: AppSizes.sm),
+                      itemBuilder: (context, index) {
+                        final product = devices[index];
+                        return Container(
+                          padding: const EdgeInsets.all(AppSizes.md),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8),
+                                  color: AppColors.background,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Base64ImageWidget(
+                                  base64String: product.imageBase64,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              const SizedBox(width: AppSizes.md),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      product.name,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${product.brand} ${product.model} • Serial: ${product.serialNumber}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Chip(
+                                label: Text(product.status),
+                                padding: EdgeInsets.zero,
+                                labelStyle: const TextStyle(fontSize: 11),
+                              ),
+                              const SizedBox(width: AppSizes.sm),
+                              OutlinedButton(
+                                onPressed: () {
+                                  PassportDetailModal.show(context, product);
+                                },
+                                child: const Text('View Dossier'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _sendDirectAlert(UserModel user) {
+    showDialog(
+      context: context,
+      builder: (context) => BroadcastAlertDialog(targetUser: user),
     );
   }
 
@@ -100,253 +276,331 @@ class _UsersScreenState extends State<UsersScreen> {
       backgroundColor: AppColors.background,
       body: Row(
         children: [
-          // Left Sidebar Navigation
           SidebarWidget(
             activeItem: NavItem.users,
             onItemSelected: widget.onItemSelected,
           ),
 
-          // Main Content Area
           Expanded(
             child: Column(
               children: [
-                // Top Header Bar
                 HeaderWidget(
-                  title: 'Manage Users',
-                  subtitle: 'View, block, and manage user accounts',
+                  title: 'User Management & Role Assignment',
+                  subtitle: 'Manage platform accounts, role permissions, and owned devices',
                   onNotificationTap: widget.onNotificationTap,
                 ),
 
-                // Main Scrollable Area
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(AppSizes.xl),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Search & Filter Bar Row
-                        Row(
-                          children: [
-                            Expanded(
-                              child: SizedBox(
-                                height: 44,
-                                child: TextField(
-                                  controller: _searchController,
-                                  onChanged: (val) {
-                                    setState(() {
-                                      _searchQuery = val;
-                                    });
-                                  },
-                                  style: AppStyles.body,
-                                  decoration: InputDecoration(
-                                    hintText: 'Search products...',
-                                    hintStyle: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textMuted,
-                                    ),
-                                    suffixIcon: const Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: AppColors.textMuted,
-                                    ),
-                                    filled: true,
-                                    fillColor: AppColors.surface,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: AppSizes.md,
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
-                                          color: AppColors.border),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
-                                          color: AppColors.primary, width: 1.5),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: AppSizes.md),
-                            SizedBox(
-                              height: 44,
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  backgroundColor: AppColors.surface,
-                                  foregroundColor: AppColors.textPrimary,
-                                  side: const BorderSide(color: AppColors.border),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(AppSizes.radiusXl),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.filter_list_outlined,
-                                    size: 18),
-                                label: const Text('Filter'),
-                                onPressed: _showFilterMenu,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSizes.lg),
-
-                        // Users Data Table Container
-                        Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.surface,
-                            borderRadius:
-                                BorderRadius.circular(AppSizes.radiusLg),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            children: [
-                              // Table Header Row
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSizes.lg,
-                                  vertical: AppSizes.md,
-                                ),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.background,
-                                  borderRadius: BorderRadius.only(
-                                    topLeft:
-                                        Radius.circular(AppSizes.radiusLg),
-                                    topRight:
-                                        Radius.circular(AppSizes.radiusLg),
-                                  ),
-                                ),
-                                child: const Row(
+                        // Search & Role Filter Card
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSizes.lg),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
                                     Expanded(
-                                      flex: 3,
-                                      child: Text(
-                                        'User',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'products',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'Transfer',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'Status',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'Action',
-                                        textAlign: TextAlign.end,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
+                                      child: TextField(
+                                        controller: _searchController,
+                                        onChanged: (val) {
+                                          setState(() => _searchQuery = val.trim().toLowerCase());
+                                        },
+                                        decoration: InputDecoration(
+                                          hintText: 'Search user directory by name, email, or UID...',
+                                          prefixIcon: const Icon(Icons.search, size: 20),
+                                          suffixIcon: _searchQuery.isNotEmpty
+                                              ? IconButton(
+                                                  icon: const Icon(Icons.clear, size: 18),
+                                                  onPressed: () {
+                                                    _searchController.clear();
+                                                    setState(() => _searchQuery = '');
+                                                  },
+                                                )
+                                              : null,
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                                            borderSide: const BorderSide(color: AppColors.border),
+                                          ),
+                                          contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: AppSizes.md,
+                                            vertical: AppSizes.sm,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                              const Divider(height: 1, color: AppColors.border),
-
-                              // Table Rows List
-                              if (_filteredUsers.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(AppSizes.xxl),
-                                  child: Text(
-                                    'No users match your filter.',
-                                    style: TextStyle(color: AppColors.textMuted),
-                                  ),
-                                )
-                              else
-                                ..._filteredUsers.map((user) {
-                                  return Column(
-                                    children: [
-                                      _buildUserRow(user),
-                                      const Divider(
-                                          height: 1, color: AppColors.border),
-                                    ],
-                                  );
-                                }),
-                            ],
+                                const SizedBox(height: AppSizes.md),
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'Filter by Role: ',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSizes.xs),
+                                    ...['All', 'Users', 'Admins'].map((role) {
+                                      final isSelected = _selectedRoleFilter == role;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: ChoiceChip(
+                                          label: Text(role),
+                                          selected: isSelected,
+                                          onSelected: (_) {
+                                            setState(() => _selectedRoleFilter = role);
+                                          },
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppSizes.xl),
 
-                        // Bottom Summary Metrics Cards Row (Clickable to Filter)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_totalUsers',
-                                label: 'Total Users',
-                                color: AppColors.primary,
-                                isSelected: _selectedStatusFilter == null,
-                                onTap: () {
-                                  setState(() => _selectedStatusFilter = null);
-                                },
-                              ),
+                        // Users Table Card
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSizes.lg),
+                            child: StreamBuilder<List<UserModel>>(
+                              stream: FirestoreService().streamUsers(),
+                              builder: (context, snapshot) {
+                                if (snapshot.connectionState == ConnectionState.waiting) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(AppSizes.xxl),
+                                    child: Center(child: CircularProgressIndicator()),
+                                  );
+                                }
+
+                                if (snapshot.hasError) {
+                                  return Center(
+                                    child: Text(
+                                      'Error loading users: ${snapshot.error}',
+                                      style: const TextStyle(color: AppColors.error),
+                                    ),
+                                  );
+                                }
+
+                                final allUsers = snapshot.data ?? [];
+                                final filtered = allUsers.where((u) {
+                                  if (_selectedRoleFilter == 'Users' && u.isAdmin) {
+                                    return false;
+                                  }
+                                  if (_selectedRoleFilter == 'Admins' && !u.isAdmin) {
+                                    return false;
+                                  }
+
+                                  if (_searchQuery.isNotEmpty) {
+                                    final matchesName = u.name.toLowerCase().contains(_searchQuery);
+                                    final matchesEmail = u.email.toLowerCase().contains(_searchQuery);
+                                    final matchesUid = u.uid.toLowerCase().contains(_searchQuery);
+                                    if (!matchesName && !matchesEmail && !matchesUid) {
+                                      return false;
+                                    }
+                                  }
+
+                                  return true;
+                                }).toList();
+
+                                if (filtered.isEmpty) {
+                                  return Container(
+                                    padding: const EdgeInsets.all(AppSizes.xxl),
+                                    alignment: Alignment.center,
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(Icons.person_off_outlined,
+                                            size: 48, color: AppColors.textMuted),
+                                        const SizedBox(height: AppSizes.md),
+                                        Text(
+                                          allUsers.isEmpty
+                                              ? 'No registered users in the database.'
+                                              : 'No users match the current search or role filter.',
+                                          style: const TextStyle(color: AppColors.textMuted),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Showing ${filtered.length} Users',
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: AppSizes.md),
+                                    SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: DataTable(
+                                        headingRowColor: WidgetStateProperty.all(AppColors.background),
+                                        columns: const [
+                                          DataColumn(label: Text('Avatar')),
+                                          DataColumn(label: Text('Name')),
+                                          DataColumn(label: Text('Email Address')),
+                                          DataColumn(label: Text('Phone')),
+                                          DataColumn(label: Text('System Role')),
+                                          DataColumn(label: Text('Registered Date')),
+                                          DataColumn(label: Text('Actions')),
+                                        ],
+                                        rows: filtered.map((user) {
+                                          return DataRow(
+                                            cells: [
+                                              // Avatar
+                                              DataCell(
+                                                Container(
+                                                  width: 34,
+                                                  height: 34,
+                                                  clipBehavior: Clip.antiAlias,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: AppColors.primaryLight,
+                                                    border: Border.all(
+                                                      color: user.isAdmin
+                                                          ? AppColors.primary
+                                                          : AppColors.border,
+                                                    ),
+                                                  ),
+                                                  child: user.photoBase64 != null &&
+                                                          user.photoBase64!.isNotEmpty
+                                                      ? Base64ImageWidget(
+                                                          base64String: user.photoBase64,
+                                                          placeholderIcon: Icons.person,
+                                                        )
+                                                      : Center(
+                                                          child: Text(
+                                                            user.name.isNotEmpty
+                                                                ? user.name[0].toUpperCase()
+                                                                : '?',
+                                                            style: const TextStyle(
+                                                              fontWeight: FontWeight.bold,
+                                                              color: AppColors.primary,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                ),
+                                              ),
+                                              // Name
+                                              DataCell(
+                                                Text(
+                                                  user.name,
+                                                  style: const TextStyle(fontWeight: FontWeight.w600),
+                                                ),
+                                              ),
+                                              // Email
+                                              DataCell(Text(user.email)),
+                                              // Phone
+                                              DataCell(Text(user.phone ?? 'N/A')),
+                                              // Role Badge
+                                              DataCell(
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: AppSizes.sm,
+                                                    vertical: 3,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: user.isAdmin
+                                                        ? AppColors.approvedBg
+                                                        : AppColors.background,
+                                                    border: Border.all(
+                                                      color: user.isAdmin
+                                                          ? AppColors.success
+                                                          : AppColors.border,
+                                                    ),
+                                                    borderRadius: BorderRadius.circular(12),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        user.isAdmin
+                                                            ? Icons.admin_panel_settings
+                                                            : Icons.person_outline,
+                                                        size: 14,
+                                                        color: user.isAdmin
+                                                            ? AppColors.approvedText
+                                                            : AppColors.textSecondary,
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Text(
+                                                        user.role.toUpperCase(),
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight: FontWeight.bold,
+                                                          color: user.isAdmin
+                                                            ? AppColors.approvedText
+                                                            : AppColors.textSecondary,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              // Created Date
+                                              DataCell(Text(_formatTimestamp(user.createdAt))),
+                                              // Actions
+                                              DataCell(
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    // Device Inspector
+                                                    IconButton(
+                                                      icon: const Icon(Icons.devices_other, size: 18),
+                                                      tooltip: 'Inspect User Devices',
+                                                      color: AppColors.primary,
+                                                      onPressed: () => _inspectUserDevices(user),
+                                                    ),
+                                                    // Role Change
+                                                    IconButton(
+                                                      icon: Icon(
+                                                        user.isAdmin
+                                                            ? Icons.arrow_downward
+                                                            : Icons.arrow_upward,
+                                                        size: 18,
+                                                      ),
+                                                      tooltip: user.isAdmin
+                                                          ? 'Demote to regular user'
+                                                          : 'Elevate to administrator',
+                                                      color: user.isAdmin
+                                                          ? AppColors.warning
+                                                          : AppColors.success,
+                                                      onPressed: () => _toggleUserRole(user),
+                                                    ),
+                                                    // Send Alert
+                                                    IconButton(
+                                                      icon: const Icon(Icons.notification_add_outlined, size: 18),
+                                                      tooltip: 'Send Direct Alert',
+                                                      color: AppColors.accentTag,
+                                                      onPressed: () => _sendDirectAlert(user),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
-                            const SizedBox(width: AppSizes.md),
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_activeUsers',
-                                label: 'Total Active',
-                                color: AppColors.success,
-                                isSelected: _selectedStatusFilter ==
-                                    UserAccountStatus.active,
-                                onTap: () {
-                                  setState(() => _selectedStatusFilter =
-                                      UserAccountStatus.active);
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: AppSizes.md),
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_blockedUsers',
-                                label: 'Total Blocked',
-                                color: AppColors.error,
-                                isSelected: _selectedStatusFilter ==
-                                    UserAccountStatus.blocked,
-                                onTap: () {
-                                  setState(() => _selectedStatusFilter =
-                                      UserAccountStatus.blocked);
-                                },
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
@@ -357,316 +611,6 @@ class _UsersScreenState extends State<UsersScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildUserRow(UserModel user) {
-    final bool isActive = user.status == UserAccountStatus.active;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.lg,
-        vertical: AppSizes.md,
-      ),
-      child: Row(
-        children: [
-          // User Info Column (Avatar + Name + Email)
-          Expanded(
-            flex: 3,
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AppColors.primaryLight,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.person, size: 20, color: AppColors.primary),
-                  ),
-                ),
-                const SizedBox(width: AppSizes.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user.name,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        user.email,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // products
-          Expanded(
-            flex: 2,
-            child: Text(
-              '${user.productsCount}',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-
-          // Transfer
-          Expanded(
-            flex: 2,
-            child: Text(
-              '${user.transferCount}',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-
-          // Status Badge Pill
-          Expanded(
-            flex: 2,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSizes.md,
-                  vertical: AppSizes.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: isActive ? AppColors.approvedBg : AppColors.rejectedBg,
-                  borderRadius: BorderRadius.circular(AppSizes.radiusXl),
-                ),
-                child: Text(
-                  isActive ? 'Active' : 'Blocked',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isActive
-                        ? AppColors.approvedText
-                        : AppColors.rejectedText,
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Action Buttons (View & Block / Unblock)
-          Expanded(
-            flex: 2,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                // View Action Circle Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primaryLight,
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.visibility_outlined,
-                      size: 16,
-                      color: AppColors.primary,
-                    ),
-                    onPressed: () => _showUserDetailsDialog(user),
-                  ),
-                ),
-                const SizedBox(width: AppSizes.sm),
-
-                // Block/Unblock Action Circle Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: isActive ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      isActive
-                          ? Icons.do_not_disturb_on_outlined
-                          : Icons.check,
-                      size: 16,
-                      color: isActive ? AppColors.error : AppColors.success,
-                    ),
-                    onPressed: () => _toggleBlockStatus(user),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMetricCard({
-    required String value,
-    required String label,
-    required Color color,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppSizes.radiusLg),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSizes.lg,
-          vertical: AppSizes.md + 2,
-        ),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(AppSizes.radiusLg),
-          border: Border.all(
-            color: isSelected ? color : AppColors.border,
-            width: isSelected ? 2.0 : 1.0,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.15),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  )
-                ]
-              : null,
-        ),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isSelected ? color : AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showFilterMenu() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(AppSizes.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Filter Users by Status',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: AppSizes.md),
-              ListTile(
-                title: const Text('All Users'),
-                trailing: _selectedStatusFilter == null
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() => _selectedStatusFilter = null);
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('Active Users'),
-                trailing: _selectedStatusFilter == UserAccountStatus.active
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() =>
-                      _selectedStatusFilter = UserAccountStatus.active);
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('Blocked Users'),
-                trailing: _selectedStatusFilter == UserAccountStatus.blocked
-                    ? const Icon(Icons.check, color: AppColors.primary)
-                    : null,
-                onTap: () {
-                  setState(() =>
-                      _selectedStatusFilter = UserAccountStatus.blocked);
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showUserDetailsDialog(UserModel user) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(user.name),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Email: ${user.email}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Products Owned: ${user.productsCount}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Transfers: ${user.transferCount}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Status: ${user.status.name.toUpperCase()}'),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
-            ),
-          ],
-        );
-      },
     );
   }
 }

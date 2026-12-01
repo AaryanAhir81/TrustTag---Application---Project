@@ -8,9 +8,11 @@ class AppStrings {
 
   // Navigation Items
   static const String navDashboard = 'Dashboard';
-  static const String navVerification = 'Verification';
+  static const String navVerification = 'Verification Queue';
   static const String navProducts = 'Products';
+  static const String navTransfers = 'Transfer Requests';
   static const String navUsers = 'Users';
+  static const String navNotifications = 'Audit Logs';
   static const String navServiceHistory = 'Service History';
   static const String navServiceCenters = 'Service Centers';
   static const String navLogout = 'Logout';

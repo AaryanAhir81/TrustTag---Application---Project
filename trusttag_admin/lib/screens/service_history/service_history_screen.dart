@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:trusttag_admin/models/product_model.dart';
 import 'package:trusttag_admin/models/service_history_model.dart';
 import 'package:trusttag_admin/resource/resource.dart';
+import 'package:trusttag_admin/services/firestore_service.dart';
 import 'package:trusttag_admin/widgets/header_widget.dart';
 import 'package:trusttag_admin/widgets/sidebar_widget.dart';
 
@@ -19,46 +21,10 @@ class ServiceHistoryScreen extends StatefulWidget {
 }
 
 class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
+  final FirestoreService _firestoreService = FirestoreService();
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   ServiceStatus? _selectedStatusFilter;
-
-  // Mock Service History Records (Backend Ready Model Structure)
-  final List<ServiceHistoryModel> _allServices = [
-    ServiceHistoryModel(
-      id: 'SH-1001',
-      productName: 'Iphone 15 Pro',
-      serialNumber: 'X7Q2K9L3P4',
-      serviceCenter: 'Apple Authorized Care',
-      serviceType: 'Battery Replacement',
-      date: '20 Jul 2026',
-      cost: 'Under Warranty',
-      status: ServiceStatus.completed,
-      notes: 'Battery health diagnostic passed and component replaced.',
-    ),
-    ServiceHistoryModel(
-      id: 'SH-1002',
-      productName: 'Dell Latitude 7490',
-      serialNumber: '9JLMT4C1..',
-      serviceCenter: 'Dell Support Hub',
-      serviceType: 'Keyboard Repair',
-      date: '21 Jul 2026',
-      cost: '\$85.00',
-      status: ServiceStatus.inProgress,
-      notes: 'Replacement keyboard module ordered and in installation.',
-    ),
-    ServiceHistoryModel(
-      id: 'SH-1003',
-      productName: 'MacBook Air M2',
-      serialNumber: 'MC-882310',
-      serviceCenter: 'Apple Service Point',
-      serviceType: 'Display Diagnostic',
-      date: '22 Jul 2026',
-      cost: 'Pending Quote',
-      status: ServiceStatus.pending,
-      notes: 'Initial inspection logged for screen flickering issue.',
-    ),
-  ];
 
   @override
   void dispose() {
@@ -66,39 +32,27 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
     super.dispose();
   }
 
-  List<ServiceHistoryModel> get _filteredServices {
-    return _allServices.where((service) {
+  List<ServiceHistoryModel> _filterServices(List<ServiceHistoryModel> all) {
+    return all.where((service) {
       final matchesSearch = _searchQuery.isEmpty ||
-          service.productName.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          service.serialNumber.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          service.serviceCenter.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          service.serviceType.toLowerCase().contains(_searchQuery.toLowerCase());
+          service.productName
+              .toLowerCase()
+              .contains(_searchQuery.toLowerCase()) ||
+          service.serialNumber
+              .toLowerCase()
+              .contains(_searchQuery.toLowerCase()) ||
+          service.serviceCenter
+              .toLowerCase()
+              .contains(_searchQuery.toLowerCase()) ||
+          service.serviceType
+              .toLowerCase()
+              .contains(_searchQuery.toLowerCase());
 
       final matchesFilter = _selectedStatusFilter == null ||
           service.status == _selectedStatusFilter;
 
       return matchesSearch && matchesFilter;
     }).toList();
-  }
-
-  int get _totalCount => _allServices.length;
-  int get _completedCount =>
-      _allServices.where((s) => s.status == ServiceStatus.completed).length;
-  int get _inProgressCount =>
-      _allServices.where((s) => s.status == ServiceStatus.inProgress).length;
-
-  void _deleteServiceRecord(ServiceHistoryModel service) {
-    setState(() {
-      _allServices.removeWhere((item) => item.id == service.id);
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Service record ${service.id} deleted successfully.'),
-        backgroundColor: AppColors.error,
-        duration: const Duration(seconds: 2),
-      ),
-    );
   }
 
   @override
@@ -120,251 +74,378 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                 // Top Header Bar
                 HeaderWidget(
                   title: 'Service History',
-                  subtitle: 'View maintenance records and service logs across centers',
+                  subtitle:
+                      'Live maintenance records and service logs across products',
                   onNotificationTap: widget.onNotificationTap,
                 ),
 
-                // Main Scrollable Body
+                // Main Body with Live Firestore Stream
                 Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppSizes.xl),
-                    child: Column(
-                      children: [
-                        // Search Bar & Filter Button Row
-                        Row(
+                  child: StreamBuilder<List<ServiceHistoryModel>>(
+                    stream: _firestoreService.streamAllServiceRecords(),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.primary,
+                          ),
+                        );
+                      }
+
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            'Error loading service history: ${snapshot.error}',
+                            style: const TextStyle(color: AppColors.error),
+                          ),
+                        );
+                      }
+
+                      final allServices = snapshot.data ?? [];
+                      final filteredServices = _filterServices(allServices);
+
+                      final totalCount = allServices.length;
+                      final completedCount = allServices
+                          .where((s) => s.status == ServiceStatus.completed)
+                          .length;
+                      final inProgressCount = allServices
+                          .where((s) => s.status == ServiceStatus.inProgress)
+                          .length;
+                      final pendingCount = allServices
+                          .where((s) => s.status == ServiceStatus.pending)
+                          .length;
+
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.all(AppSizes.xl),
+                        child: Column(
                           children: [
-                            Expanded(
-                              child: SizedBox(
-                                height: 44,
-                                child: TextField(
-                                  controller: _searchController,
-                                  onChanged: (val) {
-                                    setState(() {
-                                      _searchQuery = val;
-                                    });
-                                  },
-                                  style: AppStyles.body,
-                                  decoration: InputDecoration(
-                                    hintText: 'Search service records...',
-                                    hintStyle: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textMuted,
+                            // Search Bar, Filter Button, and Add Record Button
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 44,
+                                    child: TextField(
+                                      controller: _searchController,
+                                      onChanged: (val) {
+                                        setState(() {
+                                          _searchQuery = val.trim();
+                                        });
+                                      },
+                                      style: AppStyles.body,
+                                      decoration: InputDecoration(
+                                        hintText:
+                                            'Search by product, serial, service center, or type...',
+                                        hintStyle: const TextStyle(
+                                          fontSize: 13,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        prefixIcon: const Icon(
+                                          Icons.search,
+                                          size: 20,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        suffixIcon: _searchQuery.isNotEmpty
+                                            ? IconButton(
+                                                icon: const Icon(Icons.clear,
+                                                    size: 18),
+                                                onPressed: () {
+                                                  _searchController.clear();
+                                                  setState(() {
+                                                    _searchQuery = '';
+                                                  });
+                                                },
+                                              )
+                                            : null,
+                                        filled: true,
+                                        fillColor: AppColors.surface,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                          horizontal: AppSizes.md,
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                              AppSizes.radiusXl),
+                                          borderSide: const BorderSide(
+                                              color: AppColors.border),
+                                        ),
+                                        focusedBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                              AppSizes.radiusXl),
+                                          borderSide: const BorderSide(
+                                            color: AppColors.primary,
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                    suffixIcon: const Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: AppColors.textMuted,
-                                    ),
-                                    filled: true,
-                                    fillColor: AppColors.surface,
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: AppSizes.md,
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
+                                  ),
+                                ),
+                                const SizedBox(width: AppSizes.md),
+
+                                // Filter Menu Button
+                                SizedBox(
+                                  height: 44,
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: AppColors.surface,
+                                      foregroundColor: AppColors.textPrimary,
+                                      side: const BorderSide(
                                           color: AppColors.border),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(
+                                            AppSizes.radiusXl),
+                                      ),
                                     ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                          AppSizes.radiusXl),
-                                      borderSide: const BorderSide(
-                                          color: AppColors.primary, width: 1.5),
-                                    ),
+                                    icon: const Icon(
+                                        Icons.filter_list_outlined,
+                                        size: 18),
+                                    label: Text(_selectedStatusFilter == null
+                                        ? 'Filter'
+                                        : _selectedStatusFilter!.label),
+                                    onPressed: _showFilterMenu,
                                   ),
                                 ),
+                                const SizedBox(width: AppSizes.md),
+
+                                // Log New Service Record Button
+                                SizedBox(
+                                  height: 44,
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.primary,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(
+                                            AppSizes.radiusXl),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSizes.lg,
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.add_circle_outline,
+                                        size: 18),
+                                    label: const Text(
+                                      'Log Service Record',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                    onPressed: _showAddServiceRecordDialog,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: AppSizes.lg),
+
+                            // Service Records Table Container
+                            Container(
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius:
+                                    BorderRadius.circular(AppSizes.radiusLg),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Column(
+                                children: [
+                                  // Table Header Row
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSizes.lg,
+                                      vertical: AppSizes.md,
+                                    ),
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.background,
+                                      borderRadius: BorderRadius.only(
+                                        topLeft:
+                                            Radius.circular(AppSizes.radiusLg),
+                                        topRight:
+                                            Radius.circular(AppSizes.radiusLg),
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 3,
+                                          child: Text(
+                                            'PRODUCT & SERIAL',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 3,
+                                          child: Text(
+                                            'SERVICE CENTER',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Text(
+                                            'SERVICE TYPE',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Text(
+                                            'DATE',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Text(
+                                            'STATUS',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          flex: 4,
+                                          child: Text(
+                                            'ACTION',
+                                            textAlign: TextAlign.end,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(
+                                      height: 1, color: AppColors.border),
+
+                                  // Table Rows List
+                                  if (filteredServices.isEmpty)
+                                    Padding(
+                                      padding:
+                                          const EdgeInsets.all(AppSizes.xxl),
+                                      child: Column(
+                                        children: [
+                                          Icon(
+                                            Icons.build_circle_outlined,
+                                            size: 48,
+                                            color: AppColors.textMuted
+                                                .withValues(alpha: 0.5),
+                                          ),
+                                          const SizedBox(height: AppSizes.md),
+                                          const Text(
+                                            'No service records found.',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: AppSizes.xs),
+                                          const Text(
+                                            'Log a new service record or wait for maintenance entries from device owners.',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  else
+                                    ...filteredServices.map((service) {
+                                      return Column(
+                                        children: [
+                                          _buildServiceRow(service),
+                                          const Divider(
+                                            height: 1,
+                                            color: AppColors.border,
+                                          ),
+                                        ],
+                                      );
+                                    }),
+                                ],
                               ),
                             ),
-                            const SizedBox(width: AppSizes.md),
-                            SizedBox(
-                              height: 44,
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  backgroundColor: AppColors.surface,
-                                  foregroundColor: AppColors.textPrimary,
-                                  side: const BorderSide(color: AppColors.border),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(AppSizes.radiusXl),
+                            const SizedBox(height: AppSizes.xl),
+
+                            // Bottom Metric Cards Row
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    value: '$totalCount',
+                                    label: 'Total Services',
+                                    color: AppColors.primary,
+                                    isSelected: _selectedStatusFilter == null,
+                                    onTap: () => setState(
+                                        () => _selectedStatusFilter = null),
                                   ),
                                 ),
-                                icon: const Icon(Icons.filter_list_outlined,
-                                    size: 18),
-                                label: const Text('Filter'),
-                                onPressed: _showFilterMenu,
-                              ),
+                                const SizedBox(width: AppSizes.md),
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    value: '$completedCount',
+                                    label: 'Completed',
+                                    color: AppColors.success,
+                                    isSelected: _selectedStatusFilter ==
+                                        ServiceStatus.completed,
+                                    onTap: () => setState(() =>
+                                        _selectedStatusFilter =
+                                            ServiceStatus.completed),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSizes.md),
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    value: '$inProgressCount',
+                                    label: 'In Progress',
+                                    color: AppColors.primary,
+                                    isSelected: _selectedStatusFilter ==
+                                        ServiceStatus.inProgress,
+                                    onTap: () => setState(() =>
+                                        _selectedStatusFilter =
+                                            ServiceStatus.inProgress),
+                                  ),
+                                ),
+                                const SizedBox(width: AppSizes.md),
+                                Expanded(
+                                  child: _buildMetricCard(
+                                    value: '$pendingCount',
+                                    label: 'Pending',
+                                    color: AppColors.warning,
+                                    isSelected: _selectedStatusFilter ==
+                                        ServiceStatus.pending,
+                                    onTap: () => setState(() =>
+                                        _selectedStatusFilter =
+                                            ServiceStatus.pending),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                        const SizedBox(height: AppSizes.lg),
-
-                        // Service Records Table Container
-                        Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.surface,
-                            borderRadius:
-                                BorderRadius.circular(AppSizes.radiusLg),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            children: [
-                              // Table Header Row
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSizes.lg,
-                                  vertical: AppSizes.md,
-                                ),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.background,
-                                  borderRadius: BorderRadius.only(
-                                    topLeft:
-                                        Radius.circular(AppSizes.radiusLg),
-                                    topRight:
-                                        Radius.circular(AppSizes.radiusLg),
-                                  ),
-                                ),
-                                child: const Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 3,
-                                      child: Text(
-                                        'PRODUCT & SERIAL',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 3,
-                                      child: Text(
-                                        'SERVICE CENTER',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'SERVICE TYPE',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'DATE',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        'STATUS',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 4,
-                                      child: Text(
-                                        'ACTION',
-                                        textAlign: TextAlign.end,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Divider(height: 1, color: AppColors.border),
-
-                              // Table Rows List
-                              if (_filteredServices.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(AppSizes.xxl),
-                                  child: Text(
-                                    'No service records found.',
-                                    style: TextStyle(color: AppColors.textMuted),
-                                  ),
-                                )
-                              else
-                                ..._filteredServices.map((service) {
-                                  return Column(
-                                    children: [
-                                      _buildServiceRow(service),
-                                      const Divider(
-                                          height: 1, color: AppColors.border),
-                                    ],
-                                  );
-                                }),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: AppSizes.xl),
-
-                        // Bottom Metric Cards Row
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_totalCount',
-                                label: 'Total Services',
-                                color: AppColors.primary,
-                                isSelected: _selectedStatusFilter == null,
-                                onTap: () =>
-                                    setState(() => _selectedStatusFilter = null),
-                              ),
-                            ),
-                            const SizedBox(width: AppSizes.md),
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_completedCount',
-                                label: 'Completed',
-                                color: AppColors.success,
-                                isSelected: _selectedStatusFilter ==
-                                    ServiceStatus.completed,
-                                onTap: () => setState(() =>
-                                    _selectedStatusFilter =
-                                        ServiceStatus.completed),
-                              ),
-                            ),
-                            const SizedBox(width: AppSizes.md),
-                            Expanded(
-                              child: _buildMetricCard(
-                                value: '$_inProgressCount',
-                                label: 'In Progress',
-                                color: AppColors.warning,
-                                isSelected: _selectedStatusFilter ==
-                                    ServiceStatus.inProgress,
-                                onTap: () => setState(() =>
-                                    _selectedStatusFilter =
-                                        ServiceStatus.inProgress),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ),
               ],
@@ -430,6 +511,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                           fontWeight: FontWeight.bold,
                           color: AppColors.textPrimary,
                         ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                       Text(
                         'Serial: ${service.serialNumber}',
@@ -437,6 +519,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                           fontSize: 11,
                           color: AppColors.textMuted,
                         ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -455,6 +538,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                 fontWeight: FontWeight.w500,
                 color: AppColors.textPrimary,
               ),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
 
@@ -467,6 +551,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                 fontSize: 13,
                 color: AppColors.textSecondary,
               ),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
 
@@ -479,6 +564,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                 fontSize: 13,
                 color: AppColors.textSecondary,
               ),
+              overflow: TextOverflow.ellipsis,
             ),
           ),
 
@@ -524,6 +610,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                   ),
                   child: IconButton(
                     padding: EdgeInsets.zero,
+                    tooltip: 'View Details',
                     icon: const Icon(
                       Icons.visibility_outlined,
                       size: 16,
@@ -545,6 +632,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                   ),
                   child: IconButton(
                     padding: EdgeInsets.zero,
+                    tooltip: 'Edit Record',
                     icon: const Icon(
                       Icons.edit_outlined,
                       size: 16,
@@ -565,6 +653,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                   ),
                   child: IconButton(
                     padding: EdgeInsets.zero,
+                    tooltip: 'Delete Record',
                     icon: const Icon(
                       Icons.delete_outline,
                       size: 16,
@@ -708,26 +797,49 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
       builder: (context) {
         return AlertDialog(
           title: Text('${service.productName} - Service Record'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Record ID: ${service.id}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Serial Number: ${service.serialNumber}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Service Center: ${service.serviceCenter}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Type: ${service.serviceType}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Date: ${service.date}'),
-              const SizedBox(height: AppSizes.xs),
-              Text('Cost / Status: ${service.cost}'),
-              const SizedBox(height: AppSizes.md),
-              const Text('Notes:',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              Text(service.notes),
-            ],
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildDetailRow('Record ID', service.id),
+                _buildDetailRow('Serial Number', service.serialNumber),
+                _buildDetailRow('Service Center', service.serviceCenter),
+                _buildDetailRow('Service Type', service.serviceType),
+                _buildDetailRow('Date', service.date),
+                _buildDetailRow('Cost / Warranty', service.cost),
+                _buildDetailRow('Status', service.status.label),
+                const SizedBox(height: AppSizes.md),
+                const Text(
+                  'Diagnostic & Service Notes:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: AppSizes.xs),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSizes.sm + 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Text(
+                    service.notes.isEmpty
+                        ? 'No additional notes provided.'
+                        : service.notes,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             OutlinedButton.icon(
@@ -764,10 +876,48 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
     );
   }
 
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSizes.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 130,
+            child: Text(
+              '$label:',
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAddServiceRecordDialog() {
+    showDialog(
+      context: context,
+      builder: (context) {
+        return const _AddServiceRecordDialog();
+      },
+    );
+  }
+
   void _showEditServiceDialog(ServiceHistoryModel service) {
-    final productNameController =
-        TextEditingController(text: service.productName);
-    final serialController = TextEditingController(text: service.serialNumber);
     final serviceCenterController =
         TextEditingController(text: service.serviceCenter);
     final serviceTypeController =
@@ -776,6 +926,7 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
     final costController = TextEditingController(text: service.cost);
     final notesController = TextEditingController(text: service.notes);
     ServiceStatus editedStatus = service.status;
+    bool isSaving = false;
 
     showDialog(
       context: context,
@@ -783,46 +934,51 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: Text('Edit Service Record (${service.id})'),
+              title: Text('Edit Service Record (${service.productName})'),
               content: SingleChildScrollView(
                 child: SizedBox(
-                  width: 420,
+                  width: 440,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TextField(
-                        controller: productNameController,
-                        decoration:
-                            const InputDecoration(labelText: 'Product Name'),
+                      Text(
+                        'Device: ${service.productName} (SN: ${service.serialNumber})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
                       ),
-                      const SizedBox(height: AppSizes.sm),
-                      TextField(
-                        controller: serialController,
-                        decoration:
-                            const InputDecoration(labelText: 'Serial Number'),
-                      ),
-                      const SizedBox(height: AppSizes.sm),
+                      const SizedBox(height: AppSizes.md),
                       TextField(
                         controller: serviceCenterController,
-                        decoration:
-                            const InputDecoration(labelText: 'Service Center'),
+                        decoration: const InputDecoration(
+                          labelText: 'Service Center / Provider',
+                          hintText: 'e.g. Apple Authorized Care',
+                        ),
                       ),
                       const SizedBox(height: AppSizes.sm),
                       TextField(
                         controller: serviceTypeController,
-                        decoration:
-                            const InputDecoration(labelText: 'Service Type'),
+                        decoration: const InputDecoration(
+                          labelText: 'Service Type / Work Done',
+                          hintText: 'e.g. Battery Replacement',
+                        ),
                       ),
                       const SizedBox(height: AppSizes.sm),
                       TextField(
                         controller: dateController,
-                        decoration: const InputDecoration(labelText: 'Date'),
+                        decoration: const InputDecoration(
+                          labelText: 'Service Date',
+                          hintText: 'YYYY-MM-DD',
+                        ),
                       ),
                       const SizedBox(height: AppSizes.sm),
                       TextField(
                         controller: costController,
-                        decoration:
-                            const InputDecoration(labelText: 'Cost / Warranty'),
+                        decoration: const InputDecoration(
+                          labelText: 'Cost / Warranty Info',
+                          hintText: 'e.g. Under Warranty or \$85.00',
+                        ),
                       ),
                       const SizedBox(height: AppSizes.md),
                       DropdownButtonFormField<ServiceStatus>(
@@ -855,7 +1011,9 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                       TextField(
                         controller: notesController,
                         maxLines: 2,
-                        decoration: const InputDecoration(labelText: 'Notes'),
+                        decoration: const InputDecoration(
+                          labelText: 'Diagnostic Notes & Observations',
+                        ),
                       ),
                     ],
                   ),
@@ -863,7 +1021,8 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed:
+                      isSaving ? null : () => Navigator.of(context).pop(),
                   child: const Text('Cancel'),
                 ),
                 ElevatedButton(
@@ -871,26 +1030,71 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: () {
-                    setState(() {
-                      service.productName = productNameController.text;
-                      service.serialNumber = serialController.text;
-                      service.serviceCenter = serviceCenterController.text;
-                      service.serviceType = serviceTypeController.text;
-                      service.date = dateController.text;
-                      service.cost = costController.text;
-                      service.status = editedStatus;
-                      service.notes = notesController.text;
-                    });
-                    Navigator.of(context).pop();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Record ${service.id} updated successfully.'),
-                        backgroundColor: AppColors.success,
-                      ),
-                    );
-                  },
-                  child: const Text('Save Changes'),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (serviceCenterController.text.trim().isEmpty ||
+                              serviceTypeController.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Please provide service center and type.'),
+                                backgroundColor: AppColors.error,
+                              ),
+                            );
+                            return;
+                          }
+
+                          setDialogState(() => isSaving = true);
+
+                          final updated = service.copyWith(
+                            serviceCenter: serviceCenterController.text.trim(),
+                            serviceType: serviceTypeController.text.trim(),
+                            date: dateController.text.trim(),
+                            cost: costController.text.trim(),
+                            status: editedStatus,
+                            notes: notesController.text.trim(),
+                          );
+
+                          try {
+                            await _firestoreService.updateServiceRecordInProduct(
+                              productId: service.productId,
+                              recordIndex: service.recordIndex,
+                              updatedRecord: updated,
+                            );
+
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Service record updated for ${service.productName}.'),
+                                  backgroundColor: AppColors.success,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setDialogState(() => isSaving = false);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to update record: $e'),
+                                  backgroundColor: AppColors.error,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Save Changes'),
                 ),
               ],
             );
@@ -901,33 +1105,398 @@ class _ServiceHistoryScreenState extends State<ServiceHistoryScreen> {
   }
 
   void _confirmDeleteServiceDialog(ServiceHistoryModel service) {
+    bool isDeleting = false;
+
     showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          title: const Text('Delete Service Record?'),
-          content: Text(
-            'Are you sure you want to delete service record ${service.id} for "${service.productName}"? This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.error,
-                foregroundColor: Colors.white,
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Delete Service Record?'),
+              content: Text(
+                'Are you sure you want to delete the service record "${service.serviceType}" for "${service.productName}" (SN: ${service.serialNumber})? This action cannot be undone.',
               ),
-              onPressed: () {
-                Navigator.of(context).pop();
-                _deleteServiceRecord(service);
-              },
-              child: const Text('Delete'),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed:
+                      isDeleting ? null : () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.error,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: isDeleting
+                      ? null
+                      : () async {
+                          setDialogState(() => isDeleting = true);
+
+                          try {
+                            await _firestoreService
+                                .deleteServiceRecordFromProduct(
+                              productId: service.productId,
+                              recordIndex: service.recordIndex,
+                              recordId: service.id,
+                            );
+
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Service record deleted for ${service.productName}.'),
+                                  backgroundColor: AppColors.success,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setDialogState(() => isDeleting = false);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to delete record: $e'),
+                                  backgroundColor: AppColors.error,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  child: isDeleting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Delete'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
+  }
+}
+
+/// Dialog to select a product and log a new service history record
+class _AddServiceRecordDialog extends StatefulWidget {
+  const _AddServiceRecordDialog();
+
+  @override
+  State<_AddServiceRecordDialog> createState() =>
+      _AddServiceRecordDialogState();
+}
+
+class _AddServiceRecordDialogState extends State<_AddServiceRecordDialog> {
+  final FirestoreService _firestoreService = FirestoreService();
+  final TextEditingController _serviceCenterController =
+      TextEditingController(text: 'Authorized Service Care');
+  final TextEditingController _serviceTypeController = TextEditingController();
+  final TextEditingController _dateController = TextEditingController();
+  final TextEditingController _costController =
+      TextEditingController(text: 'Under Warranty');
+  final TextEditingController _notesController = TextEditingController();
+
+  String? _selectedProductId;
+  ProductModel? _selectedProduct;
+  ServiceStatus _status = ServiceStatus.completed;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _dateController.text = DateTime.now().toString().split(' ')[0];
+  }
+
+  @override
+  void dispose() {
+    _serviceCenterController.dispose();
+    _serviceTypeController.dispose();
+    _dateController.dispose();
+    _costController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Log New Service Record'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Product Selector
+              StreamBuilder<List<ProductModel>>(
+                stream: _firestoreService.streamProducts(),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting &&
+                      !snapshot.hasData) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: AppSizes.md),
+                      child: Center(
+                        child: SizedBox(
+                          height: 24,
+                          width: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    );
+                  }
+
+                  final products = snapshot.data ?? [];
+                  if (products.isEmpty) {
+                    return Container(
+                      padding: const EdgeInsets.all(AppSizes.sm + 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.info_outline,
+                              size: 18, color: AppColors.warning),
+                          SizedBox(width: AppSizes.sm),
+                          Expanded(
+                            child: Text(
+                              'No products registered yet. Register products first before logging service history.',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  final bool isValidSelection =
+                      products.any((p) => p.id == _selectedProductId);
+                  final String? currentDropdownValue =
+                      isValidSelection ? _selectedProductId : null;
+
+                  return DropdownButtonFormField<String>(
+                    initialValue: currentDropdownValue,
+                    decoration: const InputDecoration(
+                      labelText: 'Select Product Device *',
+                    ),
+                    hint: const Text('Choose a device...'),
+                    items: products.map((prod) {
+                      return DropdownMenuItem<String>(
+                        value: prod.id,
+                        child: Text(
+                          '${prod.name} (SN: ${prod.serialNumber})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          _selectedProductId = val;
+                          _selectedProduct =
+                              products.firstWhere((p) => p.id == val);
+                        });
+                      }
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: AppSizes.md),
+
+              // Service Type / Title
+              TextField(
+                controller: _serviceTypeController,
+                decoration: const InputDecoration(
+                  labelText: 'Service Type / Work Performed *',
+                  hintText: 'e.g. Battery Replacement, Screen Calibration',
+                ),
+              ),
+              const SizedBox(height: AppSizes.sm),
+
+              // Service Center
+              TextField(
+                controller: _serviceCenterController,
+                decoration: const InputDecoration(
+                  labelText: 'Service Center / Provider *',
+                  hintText: 'e.g. Apple Authorized Care, Samsung Hub',
+                ),
+              ),
+              const SizedBox(height: AppSizes.sm),
+
+              // Date & Cost Row
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _dateController,
+                      decoration: const InputDecoration(
+                        labelText: 'Service Date',
+                        hintText: 'YYYY-MM-DD',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSizes.md),
+                  Expanded(
+                    child: TextField(
+                      controller: _costController,
+                      decoration: const InputDecoration(
+                        labelText: 'Cost / Warranty Info',
+                        hintText: 'e.g. Under Warranty or \$85',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSizes.md),
+
+              // Status Dropdown
+              DropdownButtonFormField<ServiceStatus>(
+                initialValue: _status,
+                decoration: const InputDecoration(
+                  labelText: 'Current Service Status',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: ServiceStatus.completed,
+                    child: Text('Completed'),
+                  ),
+                  DropdownMenuItem(
+                    value: ServiceStatus.inProgress,
+                    child: Text('In Progress'),
+                  ),
+                  DropdownMenuItem(
+                    value: ServiceStatus.pending,
+                    child: Text('Pending'),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    setState(() {
+                      _status = val;
+                    });
+                  }
+                },
+              ),
+              const SizedBox(height: AppSizes.sm),
+
+              // Notes
+              TextField(
+                controller: _notesController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Diagnostic Notes & Work Summary',
+                  hintText: 'Optional notes on parts replaced, diagnostics...',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isSaving ? null : _saveRecord,
+          child: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Log Record'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _saveRecord() async {
+    final prod = _selectedProduct;
+    if (prod == null || prod.id.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a product first.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (_serviceTypeController.text.trim().isEmpty ||
+        _serviceCenterController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter service type and service center.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    final record = ServiceHistoryModel(
+      id: 'SR-${DateTime.now().millisecondsSinceEpoch}',
+      productId: prod.id,
+      productName: prod.name,
+      serialNumber: prod.serialNumber,
+      serviceCenter: _serviceCenterController.text.trim(),
+      serviceType: _serviceTypeController.text.trim(),
+      date: _dateController.text.trim().isNotEmpty
+          ? _dateController.text.trim()
+          : DateTime.now().toString().split(' ')[0],
+      cost: _costController.text.trim().isNotEmpty
+          ? _costController.text.trim()
+          : 'Under Warranty',
+      status: _status,
+      notes: _notesController.text.trim(),
+    );
+
+    try {
+      await _firestoreService.addServiceRecordToProduct(
+        productId: prod.id,
+        record: record,
+        ownerId: prod.ownerId,
+      );
+
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Service record successfully logged for "${prod.name}"!'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error saving service record: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
   }
 }

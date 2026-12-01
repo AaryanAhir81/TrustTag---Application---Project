@@ -1,7 +1,10 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:trusttag_admin/models/notification_model.dart';
 import 'package:trusttag_admin/resource/resource.dart';
-import 'package:trusttag_admin/widgets/common_widgets.dart';
+import 'package:trusttag_admin/services/firestore_service.dart';
+import 'package:trusttag_admin/widgets/broadcast_alert_dialog.dart';
 import 'package:trusttag_admin/widgets/header_widget.dart';
 import 'package:trusttag_admin/widgets/sidebar_widget.dart';
 
@@ -20,391 +23,243 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final TextEditingController _titleController = TextEditingController();
-  final TextEditingController _messageController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  String _selectedType = 'All';
 
-  String _selectedRecipient = 'All Users';
-
-  final List<String> _recipientOptions = [
-    'All Users',
-    'Aaryan Bharvadiya',
-    'Mr John',
-    'User 102',
-    'User 105',
-  ];
-
-  // Mock Recent Notifications List (Backend Ready Model Structure)
-  final List<NotificationModel> _recentNotifications = [
-    NotificationModel(
-      id: 'NOTIF-101',
-      title: 'Product Verified',
-      message: 'Your product Iphone 15 Pro has been successfully verified.',
-      recipient: 'Aaryan',
-      date: 'Today',
-      status: NotificationStatus.sent,
-    ),
-    NotificationModel(
-      id: 'NOTIF-102',
-      title: 'Service Completed',
-      message: 'Keyboard repair for Dell Latitude 7490 is complete.',
-      recipient: 'User 102',
-      date: 'Yesterday',
-      status: NotificationStatus.sent,
-    ),
-    NotificationModel(
-      id: 'NOTIF-103',
-      title: 'Ownership Request',
-      message: 'Product transfer request initiated for MacBook Air M2.',
-      recipient: 'User 105',
-      date: '2 days ago',
-      status: NotificationStatus.sent,
-    ),
+  final List<String> _types = [
+    'All',
+    'system_alert',
+    'transfer_request',
+    'transfer_approved',
+    'transfer_rejected',
   ];
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _messageController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  void _sendNotification() {
-    if (_formKey.currentState?.validate() ?? false) {
-      final newNotif = NotificationModel(
-        id: 'NOTIF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-        title: _titleController.text.trim(),
-        message: _messageController.text.trim(),
-        recipient: _selectedRecipient,
-        date: 'Just now',
-        status: NotificationStatus.sent,
-      );
-
-      setState(() {
-        _recentNotifications.insert(0, newNotif);
-        _titleController.clear();
-        _messageController.clear();
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Notification sent to $_selectedRecipient!'),
-          backgroundColor: AppColors.success,
-        ),
-      );
+  String _formatTimestamp(dynamic timestamp) {
+    if (timestamp == null) return 'N/A';
+    if (timestamp is Timestamp) {
+      return DateFormat('MMM dd, yyyy • hh:mm a').format(timestamp.toDate());
     }
+    return timestamp.toString();
   }
 
-  void _deleteNotification(NotificationModel notif) {
-    setState(() {
-      _recentNotifications.removeWhere((item) => item.id == notif.id);
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Notification deleted.'),
-        backgroundColor: AppColors.error,
-        duration: Duration(seconds: 2),
-      ),
+  void _openBroadcastDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => const BroadcastAlertDialog(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final firestore = FirestoreService();
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Row(
         children: [
-          // Left Sidebar Navigation
           SidebarWidget(
-            activeItem: NavItem.dashboard, // Active nav item
+            activeItem: NavItem.notifications,
             onItemSelected: widget.onItemSelected,
           ),
 
-          // Main Area
           Expanded(
             child: Column(
               children: [
-                // Top Header Bar
                 HeaderWidget(
-                  title: 'Notifications',
-                  subtitle: 'Send broadcast & targeted notifications to users',
+                  title: 'System Alerts & Broadcast Notifications',
+                  subtitle: 'Broadcast platform notices and inspect system-wide alert history',
                   onNotificationTap: widget.onNotificationTap,
                 ),
 
-                // Main Scrollable Content
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(AppSizes.xl),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Card 1: Send Notification Form
+                        // Top Action & Filter Card
                         Card(
                           child: Padding(
-                            padding: const EdgeInsets.all(AppSizes.xl),
-                            child: Form(
-                              key: _formKey,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Row(
-                                    children: [
-                                      Icon(
-                                        Icons.send_outlined,
-                                        color: AppColors.primary,
-                                        size: 22,
-                                      ),
-                                      SizedBox(width: AppSizes.sm),
-                                      Text(
-                                        'Send Notification',
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
+                            padding: const EdgeInsets.all(AppSizes.lg),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _searchController,
+                                        onChanged: (val) {
+                                          setState(() => _searchQuery = val.trim().toLowerCase());
+                                        },
+                                        decoration: InputDecoration(
+                                          hintText: 'Search alerts by title, description, or recipient...',
+                                          prefixIcon: const Icon(Icons.search, size: 20),
+                                          suffixIcon: _searchQuery.isNotEmpty
+                                              ? IconButton(
+                                                  icon: const Icon(Icons.clear, size: 18),
+                                                  onPressed: () {
+                                                    _searchController.clear();
+                                                    setState(() => _searchQuery = '');
+                                                  },
+                                                )
+                                              : null,
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+                                            borderSide: const BorderSide(color: AppColors.border),
+                                          ),
+                                          contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: AppSizes.md,
+                                            vertical: AppSizes.sm,
+                                          ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: AppSizes.xl),
-
-                                  // Recipient Dropdown (To:)
-                                  const Text(
-                                    'To:',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textPrimary,
                                     ),
-                                  ),
-                                  const SizedBox(height: AppSizes.xs + 2),
-                                  DropdownButtonFormField<String>(
-                                    initialValue: _selectedRecipient,
-                                    decoration: AppStyles.inputDecoration(
-                                      hintText: 'Select User',
-                                      prefixIcon: const Icon(
-                                        Icons.person_outline,
-                                        size: 20,
-                                        color: AppColors.textMuted,
+                                    const SizedBox(width: AppSizes.md),
+                                    ElevatedButton.icon(
+                                      onPressed: _openBroadcastDialog,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primary,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: AppSizes.lg,
+                                          vertical: AppSizes.md + 2,
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.campaign, size: 18),
+                                      label: const Text('New Broadcast Alert'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSizes.md),
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'Filter by Type: ',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
                                       ),
                                     ),
-                                    items: _recipientOptions
-                                        .map(
-                                          (user) => DropdownMenuItem(
-                                            value: user,
-                                            child: Text(user,
-                                                style: AppStyles.body),
-                                          ),
-                                        )
-                                        .toList(),
-                                    onChanged: (val) {
-                                      if (val != null) {
-                                        setState(() {
-                                          _selectedRecipient = val;
-                                        });
-                                      }
-                                    },
-                                  ),
-                                  const SizedBox(height: AppSizes.md),
-
-                                  // Title Input Field
-                                  CustomInputField(
-                                    label: 'Title:',
-                                    hintText: 'Enter notification title...',
-                                    controller: _titleController,
-                                    prefixIcon: Icons.title_outlined,
-                                    validator: (val) {
-                                      if (val == null || val.trim().isEmpty) {
-                                        return 'Notification title is required.';
-                                      }
-                                      return null;
-                                    },
-                                  ),
-                                  const SizedBox(height: AppSizes.md),
-
-                                  // Message Input Field
-                                  const Text(
-                                    'Message:',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppSizes.xs + 2),
-                                  TextFormField(
-                                    controller: _messageController,
-                                    maxLines: 3,
-                                    style: AppStyles.body,
-                                    validator: (val) {
-                                      if (val == null || val.trim().isEmpty) {
-                                        return 'Notification message is required.';
-                                      }
-                                      return null;
-                                    },
-                                    decoration: AppStyles.inputDecoration(
-                                      hintText: 'Enter notification message...',
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppSizes.xl),
-
-                                  // Send Notification Action Button
-                                  PrimaryButton(
-                                    text: 'Send Notification',
-                                    onPressed: _sendNotification,
-                                  ),
-                                ],
-                              ),
+                                    const SizedBox(width: AppSizes.xs),
+                                    ..._types.map((type) {
+                                      final isSelected = _selectedType == type;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: ChoiceChip(
+                                          label: Text(type == 'All'
+                                              ? 'All Types'
+                                              : type.replaceAll('_', ' ').toUpperCase()),
+                                          selected: isSelected,
+                                          onSelected: (_) {
+                                            setState(() => _selectedType = type);
+                                          },
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
                         const SizedBox(height: AppSizes.xl),
 
-                        // Card 2: Recent Notifications Table Container
+                        // Notifications Stream Card
                         Card(
                           child: Padding(
-                            padding: const EdgeInsets.all(AppSizes.xl),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Row(
-                                  children: [
-                                    Icon(
-                                      Icons.history_outlined,
-                                      color: AppColors.primary,
-                                      size: 22,
+                            padding: const EdgeInsets.all(AppSizes.lg),
+                            child: StreamBuilder<List<NotificationModel>>(
+                              stream: firestore.streamNotifications(),
+                              builder: (context, snapshot) {
+                                if (snapshot.connectionState == ConnectionState.waiting) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(AppSizes.xxl),
+                                    child: Center(child: CircularProgressIndicator()),
+                                  );
+                                }
+
+                                if (snapshot.hasError) {
+                                  return Center(
+                                    child: Text(
+                                      'Error loading notifications: ${snapshot.error}',
+                                      style: const TextStyle(color: AppColors.error),
                                     ),
-                                    SizedBox(width: AppSizes.sm),
+                                  );
+                                }
+
+                                final allNotifs = snapshot.data ?? [];
+                                final filtered = allNotifs.where((n) {
+                                  if (_selectedType != 'All' && n.type != _selectedType) {
+                                    return false;
+                                  }
+
+                                  if (_searchQuery.isNotEmpty) {
+                                    final matchesTitle = n.title.toLowerCase().contains(_searchQuery);
+                                    final matchesDesc = n.description.toLowerCase().contains(_searchQuery);
+                                    final matchesEmail = n.userEmail.toLowerCase().contains(_searchQuery);
+                                    final matchesUid = n.userId.toLowerCase().contains(_searchQuery);
+                                    if (!matchesTitle && !matchesDesc && !matchesEmail && !matchesUid) {
+                                      return false;
+                                    }
+                                  }
+
+                                  return true;
+                                }).toList();
+
+                                if (filtered.isEmpty) {
+                                  return Container(
+                                    padding: const EdgeInsets.all(AppSizes.xxl),
+                                    alignment: Alignment.center,
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(Icons.notifications_off_outlined,
+                                            size: 48, color: AppColors.textMuted),
+                                        const SizedBox(height: AppSizes.md),
+                                        Text(
+                                          allNotifs.isEmpty
+                                              ? 'No system alerts or notifications found.'
+                                              : 'No notifications match the current search or filter.',
+                                          style: const TextStyle(color: AppColors.textMuted),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
                                     Text(
-                                      'Recent Notifications',
-                                      style: TextStyle(
-                                        fontSize: 18,
+                                      'Showing ${filtered.length} Alerts & Notifications',
+                                      style: const TextStyle(
+                                        fontSize: 14,
                                         fontWeight: FontWeight.bold,
                                         color: AppColors.textPrimary,
                                       ),
                                     ),
+                                    const SizedBox(height: AppSizes.md),
+                                    ListView.separated(
+                                      shrinkWrap: true,
+                                      physics: const NeverScrollableScrollPhysics(),
+                                      itemCount: filtered.length,
+                                      separatorBuilder: (_, _) =>
+                                          const Divider(height: 1, color: AppColors.border),
+                                      itemBuilder: (context, index) {
+                                        final item = filtered[index];
+                                        return _buildNotificationTile(item, firestore);
+                                      },
+                                    ),
                                   ],
-                                ),
-                                const SizedBox(height: AppSizes.lg),
-
-                                // Data Table
-                                Container(
-                                  decoration: BoxDecoration(
-                                    border: Border.all(color: AppColors.border),
-                                    borderRadius: BorderRadius.circular(
-                                        AppSizes.radiusMd),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      // Table Header
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: AppSizes.lg,
-                                          vertical: AppSizes.md,
-                                        ),
-                                        decoration: const BoxDecoration(
-                                          color: AppColors.background,
-                                          borderRadius: BorderRadius.only(
-                                            topLeft: Radius.circular(
-                                                AppSizes.radiusMd),
-                                            topRight: Radius.circular(
-                                                AppSizes.radiusMd),
-                                          ),
-                                        ),
-                                        child: const Row(
-                                          children: [
-                                            Expanded(
-                                              flex: 3,
-                                              child: Text(
-                                                'TITLE',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      AppColors.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              flex: 2,
-                                              child: Text(
-                                                'RECIPIENT',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      AppColors.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              flex: 2,
-                                              child: Text(
-                                                'SENT DATE',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      AppColors.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              flex: 2,
-                                              child: Text(
-                                                'STATUS',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      AppColors.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              flex: 2,
-                                              child: Text(
-                                                'ACTION',
-                                                textAlign: TextAlign.end,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color:
-                                                      AppColors.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const Divider(
-                                          height: 1, color: AppColors.border),
-
-                                      // Table Rows List
-                                      if (_recentNotifications.isEmpty)
-                                        const Padding(
-                                          padding: EdgeInsets.all(AppSizes.xxl),
-                                          child: Text(
-                                            'No notifications sent yet.',
-                                            style: TextStyle(
-                                                color: AppColors.textMuted),
-                                          ),
-                                        )
-                                      else
-                                        ..._recentNotifications.map((notif) {
-                                          return Column(
-                                            children: [
-                                              _buildNotificationRow(notif),
-                                              const Divider(
-                                                  height: 1,
-                                                  color: AppColors.border),
-                                            ],
-                                          );
-                                        }),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -420,186 +275,121 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  Widget _buildNotificationRow(NotificationModel notif) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.lg,
-        vertical: AppSizes.md,
-      ),
+  Widget _buildNotificationTile(NotificationModel item, FirestoreService firestore) {
+    IconData icon;
+    Color iconColor;
+    Color iconBg;
+
+    switch (item.type) {
+      case 'system_alert':
+        icon = Icons.campaign_rounded;
+        iconColor = AppColors.primary;
+        iconBg = AppColors.primaryLight;
+        break;
+      case 'transfer_approved':
+        icon = Icons.check_circle_outline;
+        iconColor = AppColors.success;
+        iconBg = AppColors.approvedBannerBg;
+        break;
+      case 'transfer_rejected':
+        icon = Icons.cancel_outlined;
+        iconColor = AppColors.error;
+        iconBg = AppColors.rejectedBannerBg;
+        break;
+      case 'transfer_request':
+        icon = Icons.swap_horiz;
+        iconColor = AppColors.warning;
+        iconBg = AppColors.pendingBg;
+        break;
+      default:
+        icon = Icons.notifications_outlined;
+        iconColor = AppColors.textSecondary;
+        iconBg = AppColors.background;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSizes.md),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Title Column
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: iconBg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: iconColor, size: 20),
+          ),
+          const SizedBox(width: AppSizes.md),
           Expanded(
-            flex: 3,
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primaryLight,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.notifications_active_outlined,
-                        size: 18, color: AppColors.primary),
+                Row(
+                  children: [
+                    Text(
+                      item.title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: item.isUnread ? FontWeight.bold : FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: AppSizes.sm),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        item.type.replaceAll('_', ' '),
+                        style: const TextStyle(fontSize: 10, color: AppColors.textMuted),
+                      ),
+                    ),
+                    if (item.isUnread) ...[
+                      const SizedBox(width: AppSizes.xs),
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  item.description,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
                   ),
                 ),
-                const SizedBox(width: AppSizes.md),
-                Expanded(
-                  child: Text(
-                    notif.title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
-                    ),
+                const SizedBox(height: 4),
+                Text(
+                  'Recipient: ${item.userEmail.isNotEmpty ? item.userEmail : (item.userId == 'all' ? 'All Users (Broadcast)' : 'UID: ${item.userId}')} • ${_formatTimestamp(item.createdAt)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
                   ),
                 ),
               ],
             ),
           ),
-
-          // Recipient Column
-          Expanded(
-            flex: 2,
-            child: Text(
-              notif.recipient,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-              ),
+          if (item.isUnread)
+            IconButton(
+              icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+              tooltip: 'Mark as read',
+              color: AppColors.textMuted,
+              onPressed: () => firestore.markNotificationAsRead(item.id),
             ),
-          ),
-
-          // Date Column
-          Expanded(
-            flex: 2,
-            child: Text(
-              notif.date,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ),
-
-          // Status Badge Pill
-          Expanded(
-            flex: 2,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSizes.md,
-                  vertical: AppSizes.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.approvedBg,
-                  borderRadius: BorderRadius.circular(AppSizes.radiusXl),
-                ),
-                child: const Text(
-                  'Sent',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.approvedText,
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Actions Column (View Message | Delete)
-          Expanded(
-            flex: 2,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                // View Details Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primaryLight,
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.visibility_outlined,
-                      size: 16,
-                      color: AppColors.primary,
-                    ),
-                    onPressed: () => _showNotificationDetailModal(notif),
-                  ),
-                ),
-                const SizedBox(width: AppSizes.xs),
-
-                // Delete Button
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFEE2E2),
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 16,
-                      color: AppColors.error,
-                    ),
-                    onPressed: () => _deleteNotification(notif),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
-    );
-  }
-
-  void _showNotificationDetailModal(NotificationModel notif) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(notif.title),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('To: ${notif.recipient}',
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: AppSizes.xs),
-              Text('Sent: ${notif.date}'),
-              const SizedBox(height: AppSizes.md),
-              const Text('Message Body:',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Container(
-                padding: const EdgeInsets.all(AppSizes.md),
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  borderRadius: BorderRadius.circular(AppSizes.radiusMd),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Text(notif.message),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
-            ),
-          ],
-        );
-      },
     );
   }
 }
